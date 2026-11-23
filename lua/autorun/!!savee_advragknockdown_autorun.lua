@@ -5,6 +5,7 @@
 -- 大部分标日期的注释都是当时的想法(喜怒无常.jpg) 可能会过激/偏离本意 敬请谅解
 -- 
 -- ToDo: 一个正经的License
+
 -- Savee14702 保留一切权利
 -- 如果使用/修改该插件的核心部分, 请获得许可并在发布页面的Credits里加上我的名字(也别拿去商用)
 -- Savee14702 All Rights Reserved.
@@ -583,6 +584,34 @@ for _, str in ipairs(setItOnMe) do
     funchooks.Add("Entity.Set" .. str, "Savee_AdvRagKnockdown_Syncing", override)
 
 end
+local doItOnMyAnim = {
+    "AddGesture",
+    "AddGestureSequence",
+}
+
+for _, str in ipairs(doItOnMyAnim) do
+
+    -- 反Stack Overflow
+    -- Clone Drone In the
+    local dangerzone
+    local function override(ent, ...)
+        local ctrl = getController(ent)
+        if dangerzone or not IsValid(ctrl) then return __undetoured(ent, ...) end
+        
+        dangerzone = true
+
+        local fakePly = ctrl.FakePlyModel
+        
+        fakePly[str](fakePly, ...)
+
+        dangerzone = false
+
+        return __undetoured(ent, ...)
+    end
+
+    funchooks.Add("Entity.Set" .. str, "Savee_AdvRagKnockdown_Syncing", override)
+
+end
 
 local setItOnMyPhys = {
     "Velocity",
@@ -996,13 +1025,13 @@ funchooks.Add("Player.GetAimVector", "Savee_AdvRagKnockdown_Sync", function(ply,
         mask = MASK_SHOT,
     })]]
 
-    local finalAV = CLIENT and ctrl.LastEyeAng or ctrl:GetAimEyeAngles()
+    --local finalAV = CLIENT and ctrl.LastEyeAng or ctrl:GetAimEyeAngles()
     --finalAV.r = 0
     --finalAV:Normalize()
-    finalAV = finalAV:Forward()
+    --finalAV = finalAV:Forward()
 
 
-    local av = raw and __raw(ply, ...) or finalAV --(tr.HitPos - eyepos):GetNormalized()
+    local av = raw and __raw(ply, ...) or __undetoured(ply, ...) --(tr.HitPos - eyepos):GetNormalized()
     --print(rDelta)
 
 
@@ -1027,7 +1056,7 @@ end)]]
 
 -- ARC9的后坐力解决不了, 所以享受你的90°手动压枪 Slurp Slurp你
 funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, ang, raw, ...)
-    if not raw and handlingKnockdownedCmd then
+    --[[if not raw and handlingKnockdownedCmd then
         local oldAng = cmd:GetViewAngles(true)
         --local roll = oldAng.r
         --print(roll)
@@ -1040,7 +1069,7 @@ funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection"
         oldAng:RotateAroundAxis(oldAng:Up(), delta.r)
 
         ang = oldAng
-    end
+    end]]
     return __undetoured(cmd, ang, raw, ...)
 end)
 --[[funchooks.AddPost("CUserCmd.GetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, inputs, ang, ...)
@@ -1176,7 +1205,7 @@ hook.Add("EntityFireBullets", "Savee_AdvRagKnockdown_HitScanMod", function(ent, 
         mask = MASK_SHOT,
     })]]
     --local actualav = (tr.HitPos - shootPos):GetNormalized()
-    local av = CLIENT and bullet.Dir or ent:GetAimVector(true)
+    local av = CLIENT and bullet.Dir or ent:GetAimVector()
     -- 神秘Bug修复
     local bDir = (isSP or SERVER) and bullet.Dir or av
     if IsValid(wep) and wep.IsVJBaseWeapon then -- VJ兼容, 现在让那些子弹从枪管射出
@@ -1244,37 +1273,12 @@ end)
 
 -- 所以你不必要在空中蹲下然后发现自己起不来
 -- 就当是在穿墙吧
-hook.Add("Move", "Savee_AdvRagKnockdown_RagMoveOverride", function(ply, mv)
+hook.Add("SetupMove", "Savee_AdvRagKnockdown_RagMoveOverride", function(ply, mv)
     
     local ctrl = ply.Savee_AdvRagKnockdown_Controller
-    if not IsValid(ctrl) then return end
+    if CLIENT or not IsValid(ctrl) then return end
 
-    -- SourceSDK https://github.com/ValveSoftware/source-sdk-2013/blob/3300848d8a25ef6403c91f82a4cd97d6daefbc06/src/game/shared/gamemovement.cpp#L1203
-    -- 直接复制了他们的ViewPunch代码, 因为我们不希望玩家做任何事, 但不幸的是他们也会被禁用
-    local viewPunch = ply:GetViewPunchAngles()
-    local viewPunchVel = ply:GetViewPunchVelocity()
-    local len, lenVel = viewPunch:Forward():LengthSqr()
-    if len > 0.001 or lenVel > 0.001 then
-        local ft = FrameTime()
-
-        viewPunch = viewPunch + viewPunchVel * ft
-        local damping = math.max(0, 1 - (9 * ft))
-
-        viewPunchVel = viewPunchVel * damping
-
-        local springForceMagnitude = math.Clamp(69 * ft, 0, 2)
-        viewPunchVel = viewPunchVel - viewPunch * springForceMagnitude
-
-        ply:SetViewPunchAngles(viewPunch, true)
-        ply:SetViewPunchVelocity(viewPunchVel, true)
-
-    else
-        ply:SetViewPunchAngles(angle_zero)
-        ply:SetViewPunchVelocity(angle_zero)
-    end
-    --print(viewPunch)
-
-    return true
+    mv:SetVelocity(vector_origin)
 
 end)
 
@@ -1294,6 +1298,12 @@ hook.Add("EntityEmitSound", "Savee_AdvRagKnockdown_Unconsciousness", function(da
     local ent = data.Entity
     if IsValid(ent) and ent:GetNW2Bool("Savee_AdvRagKnockdown_SuppressMySound") then return false end
 end)
+
+-- 直接从RKD偷的
+local blackListedMV = {
+    [MOVETYPE_NOCLIP] = true,
+    [MOVETYPE_LADDER] = true,
+}
 
 local doKnockdown
 local tickCos = {
@@ -1321,10 +1331,9 @@ local tickCos = {
                 -- 操你妈我受不了了
                 -- 说真的要不是AI天天在那说这个玩意我都快把它忘了
                 -- (SpecialAction: 啊对对对)
-                local succ, err = pcall(ent.Tick, ent)
-                if not succ then
-                    ErrorNoHalt("[AdvRagKnockdown] " .. err .. "\n")
-                end
+                ProtectedCall(function()
+                   ent:Tick() 
+                end)
                 if own:IsPlayer() then continue end
 
                 amnt = amnt + 1
@@ -1349,7 +1358,7 @@ local tickCos = {
             for _, ent in ipairs(ents.GetAll()) do
                 if not IsValid(ent) or not entTypeCheck(ent) then continue end
                 ---@cast ent Entity
-                if ent:IsEFlagSet(EFL_NOCLIP_ACTIVE) then continue end
+                if blackListedMV[ent:GetMoveType()] then continue end
                 if not getCVPrefixed("knockdown_velocity", "Bool", ent:IsPlayer()) then continue end
                 local pos = ent:GetPos()
                 local min, max = ent:OBBMins(), ent:OBBMaxs()
@@ -1391,7 +1400,6 @@ hook.Add("CalcMainActivity", "Savee_AdvRagKnockdown_Correction", function(ply)
 end)
     
 if SERVER then
-
     --util.AddNetworkString("Savee_AdvRagKnockdown_UpdateRagLimbs")
     util.AddNetworkString("Savee_AdvRagKnockdown_OperationMsg")
 
@@ -1904,6 +1912,15 @@ if SERVER then
 
     end
 
+    -- 换图支持, 再加上复制器似乎总是识别布娃娃和NPC
+    -- 我本来打算直接抄的 但是看起来不行
+    --[[function Savee_AdvRagKnockdown_RecreateKnockdownState(ent)
+        for i, rag in ipairs(ents.FindInSphere(ent:GetPos(), 32)) do
+            if not IsValid(rag) or rag:GetModel() ~= ent:GetModel() then continue end
+
+        end
+    end]]
+
     ---@diagnostic disable-next-line: gmod-net-read-write-order-mismatch
     net.Receive("Savee_AdvRagKnockdown_OperationMsg", function(len, p)
 
@@ -2161,6 +2178,31 @@ if SERVER then
 
     end)
 
+    local keys = {
+        "PrimaryAttack",
+        "SecondaryAttack",
+        "Reload",
+    }
+    hook.Add("CanTool", "Savee_AdvRagKnockdown_Tooling", function(ply, tr, toolname, tool, button, fucked)
+        if button == 4 or string.find(string.lower(toolname), "npc") then return end
+    
+        local ent = tr.Entity
+        if fucked or ply == ent or not entTypeCheck(ent) then return end
+        
+        --if not hook.Run("CanTool", ply, tr, toolname, tool, button, true) then return false end
+        local ctrl = getController(ent)
+        if IsValid(ctrl) then
+            ctrl.CollisionGroupChangedByPickup = true
+            ent:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
+
+            local toolGun = ply:GetActiveWeapon()
+            if toolGun:GetClass() ~= "gmod_tool" then return end
+
+            toolGun[keys[button]](toolGun)
+            return false
+        end
+    end)
+
     hook.Add("PhysgunPickup", "Savee_AdvRagKnockdown_TransStuffIntoRag", function(ply, ent, fucked)
         if fucked or ply == ent or not entTypeCheck(ent) then return end
 
@@ -2215,7 +2257,31 @@ if SERVER then
             if not IsValid(pObj) or not IsValid(pObjRag) then continue end
             dataList[i] = {pObjRag:GetPos(), pObjRag:GetAngles()}
             pObj:Wake()
-            pObj:SetVelocity(pObjRag:GetVelocity())
+            pObj:SetVelocityInstantaneous(pObjRag:GetVelocity())
+        end
+
+        -- 是的没错, 这玩意可以用, 因为它是全局的
+        -- 几乎完全参考了duplicator.lua
+        local constTypes = duplicator.ConstraintType
+        local consts = rag.Constraints or {}
+        for _, const in ipairs(consts) do
+            local type = const.Type
+            local typeData = constTypes[type]
+            if not typeData or const.CreatedByARKD then continue end -- 坏了吃到自家菜了
+
+            local args = {}
+            for _, arg in ipairs(typeData.Args) do
+                arg = const[arg]
+                if arg == rag then arg = dRag end
+                args[#args + 1] = arg ~= nil and arg or false
+            end
+
+            -- 开始复现目标Constraint
+            local newConst = constraint[type](unpack(args))
+            if not newConst then continue end
+
+            undo.ReplaceEntity(const, newConst)
+            cleanup.ReplaceEntity(const, newConst)
         end
 
         timer.Simple(tickInterval, function()
@@ -2300,6 +2366,13 @@ if SERVER then
 
     end)
 
+    hook.Add("DoAnimationEvent", "Savee_AdvRagKnockdown_Shooting", function(ply, ev, data)
+        local ctrl = getController(ply)
+        if not IsValid(ctrl) then return end
+    
+        ctrl.FakePlyModel:AddGesture(data)
+    end)
+
     local blackListedInputs_NonAiming = {
         IN_ATTACK2,
         IN_RELOAD,
@@ -2378,8 +2451,64 @@ if SERVER then
         --print(sys)
         return __undetoured(sys, ...)
     end)]]
+    local dupe_lastRun = -1
+    local pendingEnts, pendingRags = {}, {}
+
+    duplicator.Disallow("ent_savee_advragknockdown_ctrl")
+    duplicator.RegisterEntityModifier("Savee_Advragknockdown_DupeMod", function(_, dupeEnt, data)
+        local init = data[1]
+        if not init then return end
+        local ct = CurTime()
+        if dupe_lastRun ~= ct then
+            --print(ct - dupe_lastRun, ct, dupe_lastRun)
+            pendingEnts, pendingRags = {}, {}
+            dupe_lastRun = ct
+        end
+
+        if dupeEnt:IsRagdoll() then
+            pendingRags[init] = dupeEnt
+        else
+            pendingEnts[init] = dupeEnt
+        end
+
+        
+        local ent, rag = pendingEnts[init], pendingRags[init]
+        --print(init, ent, rag, dupeEnt)
+        if not IsValid(ent) or not IsValid(rag) then return end
+
+        ent.Savee_AdvRagKnockdown_Controller = nil
+        rag.Savee_AdvRagKnockdown_Controller = nil
+
+        -- ToDo: 去sa_01测试一下崩溃是否由复制器导致
+        -- 出于傻逼因素 constraintTable会保存原实体的东西, 这他妈到底怎么回事???
+        for i, data in ipairs(constraint.FindConstraints(ent, "NoCollide")) do
+            local npc = data.Ent1
+            local ctrl = getController(npc)
+            if IsValid(ctrl) and ctrl:GetRagdoll() == data.Ent2 then
+                table.RemoveByValue(ent.Constraints, data.Constraint)
+            end
+        end
+        
+        --print("?")
+
+        --PrintTable(ent.Constraints)
+
+        ---@cast ent Entity
+        ---@cast rag Entity
+        local ctrl = ents.Create("ent_savee_advragknockdown_ctrl")
+        ctrl:SetOwner(ent, true)
+        ctrl:SetPos(ent:GetPos())
+        ctrl:SetRagdoll(rag)
+        ctrl:Spawn()
+
+        --timer.Simple(tickInterval * 5, function() print(ctrl) end)
+
+        pendingEnts[init], pendingRags[init] = nil, nil
+    end)
 
     -- 兼容
+    -- 你兼容了个几把
+    -- ToDo: 确认这真的兼容了
     hook.Add("BSMod_KillMoveStarted", "Savee_AdvRagKnockdown_PosCorrection", function(ply, tar)
         local plyCtrl = getController(ply)
         local tarCtrl = getController(tar)
@@ -2608,22 +2737,28 @@ else
 
             return calcview_last_stored + calcview_transtime >= ct and hook.Run("CalcView", ply, LerpVector(lerp, calcview_last_pos, pos), LerpAngle(lerp, calcview_last_ang, ang), fov, znear, zfar, true) or nil
         end
-        local result = self:CalcView(ply, pos, ang, fov)
+        local newResult = hook.Run("CalcView", ply, pos, ang, fov, znear, zfar, true)
+
+        local drawPly = newResult.drawviewer
+        local result = self:CalcView(ply, (newResult.origin or pos) - pos, newResult.angles or ang, newResult.fov or fov, drawPly) or newResult
 
         if not result then return end
-        --pos, ang = result.origin, result.angles
 
         calcview_last_stored = ct
         calcview_last_pos = result.origin --pos
+        calcview_last_ang = result.angles
+        --pos, ang = result.origin, result.angles
+
+        --[[calcview_last_stored = ct
+        calcview_last_pos = result.origin --pos
         calcview_last_ang = result.angles --ang
-        local newResult = hook.Run("CalcView", ply, pos, ang, fov, znear, zfar, true)
         if istable(newResult) then
             newResult.drawviewer = result.drawviewer
             -- 原理未知的VManip粗支持
             newResult.origin = calcview_last_pos
             newResult.angles = calcview_last_ang
             result = newResult
-        end
+        end]]
 
         --result.znear = math.min(result.znear, 1)
         return result
@@ -2758,6 +2893,15 @@ else
         return __undetoured(ply, i, pos, ang, ...)
     end)]]
 
+    funchooks.Add("Entity.SetModel", "Savee_AdvRagKnockdown_Sync", function(ent, mdl, raw, ...)
+    
+        local ctrl = getController(ent)
+        if not raw and IsValid(ctrl) and ent:IsRagdoll() then return end
+
+        return __undetoured(ent, mdl, raw, ...)
+    
+    end)
+
     local opaques = {
         [RENDERGROUP_OPAQUE] = true,
         [RENDERGROUP_OPAQUE_BRUSH] = true,
@@ -2829,6 +2973,7 @@ else
 end
 
 Savee_AdvRagKnockdown_GetController = getController
+Savee_AdvRagKnockdown_IsEntSupported = entTypeCheck
 Savee_AdvRagKnockdown_GetLocalizedVelocity = getLocalizedVelocity
 
 -- 傻逼

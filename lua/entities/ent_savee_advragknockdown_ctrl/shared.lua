@@ -24,6 +24,7 @@
 -- ToDo: 通用性关键部位(Hand, Spine)Setup + 检测
 AddCSLuaFile()
 local getController = Savee_AdvRagKnockdown_GetController
+local entTypeCheck = Savee_AdvRagKnockdown_IsEntSupported
 
 -- btw 我试过VBox了, 大概是因为用了PhysicsSimulate导致几乎完全兼容VBox
 local VBoxInstalled = ConVarExists("vbox_contact_damping") or file.Size("bin/win64/vphysics.dll", "BASE_PATH") > 1800000
@@ -399,6 +400,19 @@ local function cloneAtoB(b, a, fucked)
 	    end
     end
 	
+end
+
+local function applyKnockdownState(ent, ctrl)
+    if not IsValid(ent) then return end
+    ent.Savee_AdvRagKnockdown_Knockdowned = true
+    duplicator.StoreEntityModifier(ent, "Savee_Advragknockdown_DupeMod", {
+        ctrl:EntIndex()
+    })
+end
+local function removeKnockdownState(ent)
+    if not IsValid(ent) then return end
+    ent.Savee_AdvRagKnockdown_Knockdowned = nil
+    duplicator.StoreEntityModifier(ent, "Savee_Advragknockdown_DupeMod", {})
 end
 
 -- 傻逼代码
@@ -859,7 +873,7 @@ local function modifyRagdoll(rag, pObjs, ownVel)
     -- btw 为啥这里以前没有physBone检测? 这玩意稀烂了部分二次元模型的速度设置
     for i, data in pairs(pObjs) do
         local pObj = data.pObj
-        if not pObj or not data.physBone then continue end
+        if not IsValid(pObj) or not data.physBone then continue end
         oldVels[i] = pObj:GetVelocity()
         --print(oldVels[i])
         pObj:EnableMotion(false)
@@ -997,6 +1011,7 @@ function ENT:RemoveSelf(killOwner)
     -- 甲级战犯#2 has BEEn found
     -- cause: 这B玩意会在下一tick移除, 很显然某些状态会继续(包括BONEMERGE/父子级的状态, 这意味着设置位置的玩意完全无效)
     self:Remove()
+    --error("JB")
     --self:OnRemove()
     --SafeRemoveEntityDelayed(self, tickInterval)
 end
@@ -1008,9 +1023,24 @@ local wlCERHooks = {
 }
 
 function ENT:Initialize()
-    local own = self:GetOwner()
-    if not IsValid(own) or IsValid(own.Savee_AdvRagKnockdown_Controller) then
+    local own = self:GetOwner(true)
+    if self.Initialized and not IsValid(own) then
+        for _, ent in ipairs(ents.FindInSphere(self:GetPos(), 0.2)) do
+            if not entTypeCheck(ent) or ent:IsRagdoll() then continue end
+            self:SetOwner(ent)
+            own = ent
+
+            self.Initialized = true
+            break
+        end
+    end
+
+    ---@type Entity?
+    local oldCtrl = own.Savee_AdvRagKnockdown_Controller
+    if not IsValid(own) or (IsValid(oldCtrl) and oldCtrl:GetOwner() == own) then -- 解决原实体存在时基于它的Dupe不击倒的问题
+        --print(self, oldCtrl, own, oldCtrl:GetOwner())
         if SERVER then
+            --print(own.Savee_AdvRagKnockdown_Controller, "1111", self)
             self:RemoveSelf()
         end
         return
@@ -1034,18 +1064,17 @@ function ENT:Initialize()
         return 
     end
 
-    
-    
-    --print("我在过安检")
-    --if own:Health() <= 0 then self:RemoveSelf(true) error("你看还真有安检没过的") return end
-    --
-    --print("我创造了")
-    own.Savee_AdvRagKnockdown_Controller = self
+    applyKnockdownState(own, self)
 
-    local ownVel = own:GetVelocity()
-    if own:IsNPC() then
-        ownVel = ownVel + own:GetMoveVelocity()
+    if self.Initialized then
+        local rag = self:CreateAndAttachToRagdoll(own)
+        local anim, fakePly = self:CreateUtilModels(own, rag)
+        self:PostInitialize(own, rag, anim, fakePly)
+
+        return
     end
+
+    local ct = CurTime()
     
     self:SetStamina(100)
     self:SetConsciousness(100)
@@ -1057,79 +1086,145 @@ function ENT:Initialize()
     self:DrawShadow(false)
     self:AddEffects(EF_NOSHADOW)
     self:AddEffects(EF_NORECEIVESHADOW)
+
+    self:PhysicsInitBox(vector_origin, vector_origin)
+    self:SetSolid(SOLID_NONE)
     
     self:SetPlaybackRate(1)
     self:SetCycle(own:GetCycle())
-    
-    --self:SetNoDraw(true)
+
     self:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
+
+    self:SetRArmDelta(0)
+    self:SetLArmDelta(0)
+    --print(own, "????")
+    local rag = self:CreateAndAttachToRagdoll(own)
+    --own:SetNoDraw()
+
+    self.NextSetLArmDelta = ct + 0.2
+
+    self.RArmDelta_DontUseDotsTill = ct + 0.2
+    self.NextSetRArmDelta = ct + 0.1
+
+    --local aimBlock = false --own:IsNPC() and aimBlackListedNPCClass[own:GetClass()]
+    self.OwnerIsACitizen = aimBlackListedNPCClass[own:GetClass()]
+
+    local anim, fakePly = self:CreateUtilModels(own, rag)
+    self:PostInitialize(own, rag, anim, fakePly)
+    --do print("KO!") self:Remove() rag:Remove() return end
+
+    --own:TakeDamage(10000)
+    --[[local debugMdl = ents.Create("base_anim")
+    self.DebugMdl = debugMdl
+    self:DeleteOnRemove(debugMdl)
+    debugMdl:SetModel("models/Gibs/wood_gib01d.mdl")
+    debugMdl:Spawn()]]
+
     
+    --local own = self:GetOwner()
+    --own:SetViewEntity(rag)
+    --self:SetPos(self:GetPos() + Vector(0, 0, 15))
+
+end
+
+function ENT:SetupDataTables()
+    self:NetworkVar("Bool", 0, "AimingWeapon")
+    --self:NetworkVar("Bool", 1, "OnGround")
+    self:NetworkVar("Entity", 0, "Ragdoll")
+    self:NetworkVar("Float", 0, "LArmDelta")
+    self:NetworkVar("Float", 1, "RArmDelta")
+    self:NetworkVar("Float", 2, "Stamina")
+    self:NetworkVar("Float", 3, "Consciousness")
+    -- 这里有mRNA, 所以每个从这里拿的角度都得Normalize一遍
+    --self:NetworkVar("Angle", 0, "AimEyeAngles")
+end
+
+function ENT:CreateAndAttachToRagdoll(own)
+    own.Savee_AdvRagKnockdown_Controller = self
+    --print("??")
+
     -- 部分布娃娃那写死的约束将我强奸300万次(遍历我的每个左脑细胞)
-    local rag = ents.Create("prop_ragdoll")
-    rag:SetModel(own:GetModel())
-    rag:SetPos(self:GetPos())
-    rag:SetAngles(own:GetAngles())
-    
-    cloneAtoB(own, rag)
-    --rag:RemoveFlags(FL_OBJECT)
-    
-    rag:SetParent(own)
-    rag:AddEffects(EF_BONEMERGE)
-    
-    rag:Spawn()
-    rag.Savee_AdvRagKnockdown_Controller = self
-    
-    --if not IsValid(rag:GetPhysicsObject()) then rag:Remove() self:Remove() return end
-    
-    if own:IsNPC() and 
-    (getCV("npc_usehook_createentityragdoll", "Bool") 
-    or self.PlayingDead and getCV("npc_usehook_createentityragdoll", "Bool")) 
-    then
-        local hooks = hookTable.CreateEntityRagdoll
-        for _, id in ipairs(wlCERHooks) do
-            hooks[id](own, rag, true)
+    local rag = self:GetRagdoll()
+    local ownVel = vector_origin
+    if self.Initialized and not IsValid(rag) then
+        for _, ent in ipairs(ents.FindInSphere(self:GetPos(), 0.01)) do
+            if not IsValid(ent) or not ent:IsRagdoll() or ent:GetModel() ~= own:GetModel() then continue end
+            --[[local consts = constraint.FindConstraints(ent, "AdvBallsocket")
+            print(ent, 1, #consts)
+            if #consts < 0 then continue end
+            local purged
+
+            for _, const in ipairs(consts) do
+                if const.Ent1 ~= const.Ent2 then continue end
+                const.Constraint:Remove()
+                purged = true
+            end
+
+            if not purged then continue end]]
+
+            --print(ent)
+            rag = ent
+            break
         end
     end
+
+    -- 假定为正常情况
+    if not IsValid(rag) then
+
+        ownVel = own:GetVelocity()
+        if own:IsNPC() then
+            ownVel = ownVel + own:GetMoveVelocity()
+        end
+
+        rag = ents.Create("prop_ragdoll")
+        rag:SetModel(own:GetModel())
+        rag:SetPos(self:GetPos())
+        rag:SetAngles(own:GetAngles())
+
+        cloneAtoB(own, rag)
+        --rag:RemoveFlags(FL_OBJECT)
+
+        rag:SetParent(own)
+        rag:AddEffects(EF_BONEMERGE)
+
+        rag:Spawn()
+
+        --if not IsValid(rag:GetPhysicsObject()) then rag:Remove() self:Remove() return end
+
+        if own:IsNPC() and 
+        (getCV("npc_usehook_createentityragdoll", "Bool") 
+        or self.PlayingDead and getCV("npc_usehook_createentityragdoll", "Bool")) 
+        then
+            local hooks = hookTable.CreateEntityRagdoll
+            for _, id in ipairs(wlCERHooks) do
+                hooks[id](own, rag, true)
+            end
+        end
+
+        rag:SetParent(nil)
+        rag:RemoveEffects(EF_BONEMERGE)
+
+    end
     
-    rag:SetParent(nil)
-    rag:RemoveEffects(EF_BONEMERGE)
-    
+    -- 不要去掉这个, 可以治疗染(布)色(娃)体(娃)易位现象
+    if own:IsNPC() then constraint.NoCollide(own, rag, 0, 0, false).CreatedByARKD = true end
+
+    rag.Savee_AdvRagKnockdown_Controller = self
     rag:AddEFlags(EFL_DONTBLOCKLOS)
     rag:SetCollisionGroup(own:IsPlayer() and own:GetCollisionGroup() or COLLISION_GROUP_NPC_ACTOR)
     
-    -- 不要去掉这个, 可以治疗染(布)色(娃)体(娃)易位现象
-    if own:IsNPC() then constraint.NoCollide(own, rag, 0, 0, false) end
-    
+    applyKnockdownState(rag, self)
     --modifyRagdoll(rag)
     
     rag:SetNW2Entity("Savee_AdvRagKnockdown_Controller", self)
     
     -- noob gore mod 2支持
     rag.destructible_Corpse = false
-    --own.destructible_Corpse = false
-    
-    --self:DeleteOnRemove(rag)
-    
-    --rag:DeleteOnRemove(self)
-    --rag:CollisionRulesChanged()
+
     -- Miku很可爱, 但她只有158cm
     -- 这就是为什么这个值在这
-    --print(calcBaseScale(rag))
-    
     local mdlScale = calcBaseScale(rag)
     rag.Savee_AdvRagKnockdown_ModelScale = mdlScale
-    --rag:SetParent(nil)
-    --[[for i, b1 in pairs(noCollides) do
-        for i2, b2 in pairs(noCollides) do
-            if i2 == i then continue end
-            local p1, p2 = rag:TranslateBoneToPhysBone(rag:LookupBone(b1) or 0), rag:TranslateBoneToPhysBone(rag:LookupBone(b2) or 0)
-            --print(b1, b2)
-            constraint.NoCollide(rag, rag, p1, p2)
-        end
-    end]]
-
-    -- Still Miku兼容
-    -- 部分模型的TranslateBoneToPhysBone结果不正确
 
     local pObjs = {}
     local mtx = Matrix()
@@ -1344,7 +1439,6 @@ function ENT:Initialize()
         self:RunStatus("RagdollInitialized", rag, pObjs, ownVel)
 
     end)
-
     
     self.m_bOwnNoTarget = own:IsFlagSet(FL_NOTARGET)
     
@@ -1364,13 +1458,36 @@ function ENT:Initialize()
     
     own:AddEffects(EF_BONEMERGE)
     own:AddEffects(EF_BONEMERGE_FASTCULL)
-    --own:SetNoDraw()
 
-    local aimBlock = false --own:IsNPC() and aimBlackListedNPCClass[own:GetClass()]
+    return rag
+end
+
+function ENT:CreateUtilModels(own, rag)
+
     self.OwnerIsACitizen = aimBlackListedNPCClass[own:GetClass()]
 
-    local fakePly = ents.Create("ent_savee_advragknockdown_notanim")
-    fakePly:SetModel(aimBlock and "models/player/breen.mdl" or own:GetModel())
+    local anim, fakePly
+    if self.Initialized then
+        for _, oldAnim in ipairs(ents.FindInSphere(self:GetPos(), 0.01)) do
+            if not IsValid(oldAnim) or oldAnim:GetClass() ~= "ent_savee_advragknockdown_notanim" then continue end
+            local getup = oldAnim.IsGetupAnim
+            if getup then 
+                anim = oldAnim
+            else
+                fakePly = oldAnim
+            end
+            self[getup and "GetupAnimModel" or "FakePlyModel"] = anim 
+        end
+    end
+    if IsValid(anim) and IsValid(fakePly) then
+        return anim, fakePly
+    else -- 通常来讲不会发生这种情况...
+        SafeRemoveEntityDelayed(anim, tickInterval)
+        SafeRemoveEntityDelayed(fakePly, tickInterval)
+    end
+
+    fakePly = ents.Create("ent_savee_advragknockdown_notanim")
+    fakePly:SetModel(own:GetModel())
     fakePly:Spawn()
     fakePly:SetNW2Bool("Savee_AdvRagKnockdown_SuppressMySound", true)
     self.FakePlyModel = fakePly
@@ -1383,7 +1500,8 @@ function ENT:Initialize()
 
     --print(self, "钩子", own, rag)
 
-    local anim = ents.Create("ent_savee_advragknockdown_notanim")
+    anim = ents.Create("ent_savee_advragknockdown_notanim")
+    anim.IsGetupAnim = true
     anim:SetModel(own:GetModel())
     anim:Spawn()
     self.GetupAnimModel = anim
@@ -1398,10 +1516,14 @@ function ENT:Initialize()
     anim:SetOwner(self)
     fakePly:SetOwner(self)
 
-    --do print("KO!") self:Remove() rag:Remove() return end
+    return anim, fakePly
+end
+
+function ENT:PostInitialize(own, rag, anim, fakePly)
+    self.OwnerIsACitizen = aimBlackListedNPCClass[own:GetClass()]
     if not own:IsPlayer() then 
         ---@cast own NPC
-        self.UsePlayerAimAnimation = aimBlock
+        --self.UsePlayerAimAnimation = aimBlock
         self:SetCachedVar("NPC_CanGetUpVar", false, math.Rand(2, 5))
         --return
     else
@@ -1410,46 +1532,10 @@ function ENT:Initialize()
         anim:AddEFlags(EFL_KEEP_ON_RECREATE_ENTITIES)
         fakePly:AddEFlags(EFL_KEEP_ON_RECREATE_ENTITIES)
     end
-
-    self.NextSetLArmDelta = ct + 0.2
-
-    self.RArmDelta_DontUseDotsTill = ct + 0.2
-    self.NextSetRArmDelta = ct + 0.1
-
-    self:SetRArmDelta(0)
-    self:SetLArmDelta(0)
-
-    --do print("KO!") self:Remove() rag:Remove() return end
-
-    --own:TakeDamage(10000)
-    --[[local debugMdl = ents.Create("base_anim")
-    self.DebugMdl = debugMdl
-    self:DeleteOnRemove(debugMdl)
-    debugMdl:SetModel("models/Gibs/wood_gib01d.mdl")
-    debugMdl:Spawn()]]
-
-    
-    --local own = self:GetOwner()
-    --own:SetViewEntity(rag)
-    --self:SetPos(self:GetPos() + Vector(0, 0, 15))
-
-end
-
-function ENT:SetupDataTables()
-    self:NetworkVar("Bool", 0, "AimingWeapon")
-    --self:NetworkVar("Bool", 1, "OnGround")
-    self:NetworkVar("Entity", 0, "Ragdoll")
-    self:NetworkVar("Float", 0, "LArmDelta")
-    self:NetworkVar("Float", 1, "RArmDelta")
-    self:NetworkVar("Float", 2, "Stamina")
-    self:NetworkVar("Float", 3, "Consciousness")
-    -- 这里有mRNA, 所以每个从这里拿的角度都得Normalize一遍
-    --self:NetworkVar("Angle", 0, "AimEyeAngles")
 end
 
 -- 我猜这是ZCity用的操作方式
 -- 这个方法可以不强奸服务器的Net, 在大型RP服务器里可能会有更好的效果(是的是的是的)
-
 function ENT:GetAimEyeAngles()
     local own = self:GetOwner()
     if not IsValid(own) then return angle_zero end
@@ -1655,7 +1741,6 @@ function ENT:RestorePlayerData()
 end
 
 function ENT:OnRemove()
-
     if self.Removing then return end
 
     self.Removing = true
@@ -1666,7 +1751,9 @@ function ENT:OnRemove()
     self:StopMotionController()
 
     --print(rag)
-    if IsValid(own) then
+    if IsValid(own) and not own:IsRagdoll() then
+
+        removeKnockdownState(own)
 
         for ent, _ in pairs(self.OwnerModifiedEnts) do
             if not IsValid(ent) then continue end
@@ -2242,7 +2329,7 @@ function ENT:Think()
             self:SetParent(nil)
             self:SetPos(tr.HitPos + Vector(0, 0, 0.2))
             self:SetAngles(Angle(0, aea.y, 0))
-            self:SetModel(own:GetModel())
+            --self:SetModel(own:GetModel())
             self:SetSequence(isPly and own:SelectWeightedSequence(isfunction(trans) and trans(wep, rawACT) or selectedACT) or own:GetSequence())
             self:SetPlaybackRate(own:GetPlaybackRate())
             self:SetCycle(own:GetCycle())
@@ -2540,7 +2627,7 @@ function ENT:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
         local pobjPos, pobjDir = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_R_Hand")
         pobjDir = pobjDir:Forward()
 
-        if not isMeleeHT then
+        if not isMeleeHT and not doOriginalHTs[wepHT] then
             -- 歪打正着
             local wepDelta = (aimPosDelta[wepHT] or twoArmAimDelta)
             local delta = aea:Forward() * wepDelta.x * (isPly and 1 or deltaedHT[wepHT] and 1.2 or 1.5) + aea:Right() * wepDelta.y * (isPly and 1 or wepDelta == twoArmAimDelta and 2 or 1) + aea:Up() * wepDelta.z
@@ -2557,15 +2644,15 @@ function ENT:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
 
             end
 
+            rArmDeltaMax = math.min(dot, 1 - math.max(0, pobjPos:Distance(rhToLocalPos) - 10) / 5)
         end
 
 
-        rArmDeltaMax = math.min(dot, 1 - math.max(0, pobjPos:Distance(rhToLocalPos) - 10) / 5)
         --print(rArmDeltaMax, dot, 1 - math.max(0, pobjPos:Distance(rhToLocalPos) - 10) / 5, self.RArmDelta_DontUseDotsTill < ct )
 
         -- LArm
         pobjPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_Hand")
-        lArmDeltaMax = 1 - math.max(0, pobjPos:Distance(lhToLocalPos) - 15) / 10
+        lArmDeltaMax = IsValid(self.LHand_Grabbing) and 0 or 1 - math.max(0, pobjPos:Distance(lhToLocalPos) - 10) / 10
         --print(1 - math.max(0, pobjPos:Distance(lhToLocalPos) - 15) / 10)
         rArmDeltaMax = Lerp(rArmDeltaMax + 0.15, 1, 0) -- 有人忘了基本数学, -9^2=81
         lArmDeltaMax = Lerp(lArmDeltaMax + 0.25, 1, 0)
@@ -2582,8 +2669,8 @@ function ENT:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
         self.CanSetRArmDelta = finalVar <= 0
         if oldRArm == 0 and self.CanSetRArmDelta then
             self.NextSetRArmDelta = ct + 0.15
-            --print(1)
         else
+            --print(finalVar)
             self:SetRArmDelta(finalVar)
         end
 
@@ -3917,15 +4004,54 @@ function ENT:Draw(fl)
     -- 不知道为什么 需要设置两次
     -- 这个可以满足这个需求
 
+    -- Outfitter Support, 但是懒得做
+    /*local replaced = own:GetModel() ~= self:GetModel()
+    local boneData
+
+    if replaced then
+        local data = {}
+        local cmpModel = ClientsideModel(own:GetModel())
+        SafeRemoveEntityDelayed(cmpModel, tickInterval)
+        
+        -- SVMAL
+        -- 处理玩家现在模型的骨骼数据, 把它记录下来方便以后用
+        local mtxp = Matrix()
+        for i = 0, cmpModel:GetBoneCount() - 1 do
+            cmpModel:CopyBoneMatrix(i, mtx)
+            local pbi = cmpModel:GetBoneParent(i)
+            cmpModel:CopyBoneMatrix(pbi, mtxp)
+            if not mtx or not mtxp then continue end
+            --[[
+                目标是测出父骨骼到子骨骼的位置要动弹多少地方
+                而不是子骨骼->父骨骼
+                因为Boneindex肯定是先定义再Parent,这顺序不会变
+            ]]
+            local pos, ang = WorldToLocal(mtx:GetTranslation(), mtx:GetAngles(), mtxp:GetTranslation(), mtxp:GetAngles())
+            local name = cmpModel:GetBoneName(i)
+            data[name] = {
+            	--ParentPos = mtxp:GetTranslation(),
+            	--ParentAng = mtxp:GetAngles(),
+            	Pos = pos,
+            	Ang = ang,
+            	--index = pbi,
+	    	}
+	    end
+        boneData = data
+    end*/
+
     local function func(_, fl)
         if not IsValid(self) then
             own.RenderOverride = nil
             return
         end
 
-        if own:GetMoveParent(true) ~= rag then
+        --[[if own:GetMoveParent(true) ~= rag then
             --
-        end
+        end]]
+
+        --[[if replaced then
+            rag:SetModel(self:GetModel())
+        end]]
 
         own:DrawModel(fl)
 
@@ -3959,6 +4085,25 @@ function ENT:CustomRagRenderOverride(fl)
     if own:IsPlayer() then
         hook.Run("PrePlayerDraw", own, fl)
     end
+
+    -- Outfitter Support
+    --[[if self:GetModel() ~= own:GetModel() and not IsValid(self.Savee_AdvRagKnockdown_FakeModel) then
+        local mdl = ClientsideModel(own:GetModel())
+        local rag = self
+        function mdl:RenderOverride(fl)
+            if not IsValid(rag) then self:Remove() return end
+            self:DrawModel(fl)
+        end
+        mdl:SetParent(self)
+        mdl:AddEffects(EF_BONEMERGE)
+        mdl:AddEffects(EF_BONEMERGE_FASTCULL)
+
+        --mdl:SetNoDraw(true)
+
+
+        self.Savee_AdvRagKnockdown_FakeModel = mdl
+    end
+    self = IsValid(self.Savee_AdvRagKnockdown_FakeModel) and self.Savee_AdvRagKnockdown_FakeModel or self]]
     
     local ragNoDrawBones = self.Savee_AdvRagKnockdown_NoDrawBones
     if not ragNoDrawBones then
@@ -3981,7 +4126,6 @@ function ENT:CustomRagRenderOverride(fl)
         self.Savee_AdvRagKnockdown_NoDrawBones = ragNoDrawBones
         return
     end
-
     --local stored = {}
     local nb = self:GetBoneCount()
 
@@ -3997,7 +4141,6 @@ function ENT:CustomRagRenderOverride(fl)
         self:SetBoneMatrix(i, mtx)
         own:SetBoneMatrix(i, mtx)
     end
-
 
     self:DrawModel(fl)
     if own:IsPlayer() then
@@ -4031,12 +4174,18 @@ local function clampAng(ang, min, max)
 end
 
 local deltaAng = Angle(75, 75, 0)
-function ENT:CalcView(ply, pos, ang, fov)
+function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
 
     --do return end
     local own = self:GetOwner()
     if LocalPlayer():GetViewEntity() ~= own then shouldDrawVM = false return end
 
+    if notDrawingVM then
+        self.EyeAng = ang
+        self.LastEyeAng = LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
+        shouldDrawVM = false
+        return
+    end
     --[[if not IsValid(self.CSEnt) then
         self.CSEnt = ClientsideModel("models/hunter/plates/plate.mdl")
     end]]
@@ -4046,10 +4195,11 @@ function ENT:CalcView(ply, pos, ang, fov)
     local rag = self:GetRagdoll()
     local eyeatt = rag:LookupAttachment("eyes")
     if eyeatt == 0 then return end
+    --local delta = pos - own:EyePos(true)
 
     local eyepos = rag:GetAttachment(eyeatt).Pos
     local eyeang = rag:GetAttachment(eyeatt).Ang
-    pos = eyepos
+    local pos = eyepos + posOffset
     ang.p = eyeang.p
     ang.y = eyeang.y
     ang.r = eyeang.r
@@ -4151,7 +4301,7 @@ function ENT:CalcView(ply, pos, ang, fov)
     self.EyeAng = ang
     self.LastEyeAng = LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
 
-    shouldDrawVM = not noArm and self:GetAimingWeapon()
+    shouldDrawVM = not notDrawingVM and not noArm and self:GetAimingWeapon()
     --ply:SetViewPunchAngles(Angle())
     --local vpa = ply:GetViewPunchAngles()
     --ply:SetViewPunchAngles(Angle())
@@ -4205,36 +4355,24 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
     dir:Normalize()
     local dang = self.LastVMDeltaAng or Angle()
     self.LastVMDeltaAng = LerpAngle(FrameTime() * 5, dang, dir - eyeang)
-    -- SOURCESDK
-    -- https://github.com/ValveSoftware/source-sdk-2013/blob/c623a7c30d5cb7275cc64ed0b866f61f4a64c6eb/src/game/client/c_baseviewmodel.cpp#L55
-    local fov = wep.ViewModelFOV or GetConVar("viewmodel_fov"):GetInt()
-    --local wepFOV = wep.TranslateFOV and wep:TranslateFOV() or GetConVar("viewmodel_fov"):GetInt()
-    local pFOV = ply:GetFOV()
-    local worldX = math.tan(pFOV * math.pi / 360)
-    local viewX = math.tan(fov * math.pi / 360)
-
-    local factorX = (viewX / worldX)
-    --local factorX = fov / pFOV
 
     local lpos, lang = WorldToLocal(pos, ang, oldPos, oldAng)
 
     local lea = self.LastEyeAng  or self:GetAimEyeAngles()
     local aeyeang = Angle(lea.x, lea.y, lea.r)
-    --aeyeang:Normalize()
 
-    --local lpos, lang = WorldToLocal(oldPos, oldAng, oldPos, oldAng)
-    -- 累了 毁灭吧
-    -- 目前这玩意的角度测算还是有问题, 但是好在这个被控制在仅限部分HoldType上了
-    -- 已经折腾快一天了(实际上不够24小时)
-
-    -- 很奇怪, dAng必须被加上去
-    pos, ang = LocalToWorld(lpos, -lang + dang * factorX, eyepos, aeyeang)
+    pos, ang = LocalToWorld(lpos, -lang, eyepos, aeyeang)
     -- 又一个歪打正着
-    ang:RotateAroundAxis(ang:Right(), dang.p * factorX)
-    ang:RotateAroundAxis(ang:Up(), dang.y * factorX)
-    ang:RotateAroundAxis(ang:Forward(), lea.r * factorX)
+    --ang:RotateAroundAxis(ang:Right(), dang.p)
+    --ang:RotateAroundAxis(ang:Up(), dang.y)
+    --ang:RotateAroundAxis(ang:Forward(), lea.r)
     --ang.r = 0
     --print(ang)
+
+    --ang:RotateAroundAxis(ang:Forward(), lea.r)
+
+    --local stuff = util.AimVector(ang, fov, gui.MouseX(), gui.MouseY(), ScrW(), ScrH())
+    --ang = stuff:Angle()
 
     if IsValid(wep) then
         local oldPos, oldAng = pos, ang
