@@ -1057,17 +1057,20 @@ end)]]
 
 -- ARC9的后坐力解决不了, 所以享受你的90°手动压枪 Slurp Slurp你
 funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, ang, raw, ...)
-    if not raw and handlingKnockdownedCmd and not handlingKnockdownedCmd_InTPS then
+    if not raw and handlingKnockdownedCmd then
         local oldAng = cmd:GetViewAngles(true)
+        --[[if oldAng.r ~= 0 and ang.r == 0 then
+            ang.r = oldAng.r
+        end]]
         --local roll = oldAng.r
         --print(roll)
         --print("wdym")
 
         local delta = ang - oldAng
         --print(delta)
+        oldAng:RotateAroundAxis(oldAng:Forward(), delta.r)
         oldAng:RotateAroundAxis(oldAng:Right(), -delta.p)
-        oldAng:RotateAroundAxis(oldAng:Forward(), delta.y)
-        oldAng:RotateAroundAxis(oldAng:Up(), delta.r)
+        oldAng:RotateAroundAxis(oldAng:Up(), delta.y)
 
         ang = oldAng
     end
