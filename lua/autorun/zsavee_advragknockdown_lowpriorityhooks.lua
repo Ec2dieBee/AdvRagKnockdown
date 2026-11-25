@@ -10,3 +10,32 @@ for _, data in ipairs(SAVEE_ADVRAGKNOCKDOWN_LOWPRIOHOOKS) do
     hook.Add(data[1], data[2], data[3])
 end
 
+local tickInterval = engine.TickInterval()
+
+--[[local cvPrefix = "savee_advragknockdown_"
+local cvTags = {FCVAR_ARCHIVE, FCVAR_REPLICATED}
+local cv_kd_agressivemode = CreateConVar(cvPrefix .. "_luacode_agressivemode", 1, cvTags, "[需重启]使用激进手段处理一些hook以确保功能正常运行", 0, 1)
+
+-- 激进兼容
+if cv_kd_agressivemode:GetBool() then
+    local targets = {
+        "InputMouseApply",
+    }
+    timer.Simple(tickInterval * 2, function()
+        local hooks = hook.GetTable()
+        for _, hookName in ipairs(targets) do
+            if not hooks[hookName] then continue end
+            local funcs = {}
+            for name, func in pairs(hooks[hookName]) do
+                if isentity(name) or string.StartsWith(name, "Savee_AdvRagKnockdown_") then continue end
+                print(name)
+                --funcs[name] = func
+                hooks[hookName][name] = nil
+                next(hooks[hookName])
+                timer.Simple(tickInterval, function()
+                    hook.Add(hookName, name, func)
+                end)
+            end
+        end
+    end)
+end]]

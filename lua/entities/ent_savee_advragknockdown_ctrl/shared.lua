@@ -1476,7 +1476,7 @@ function ENT:CreateUtilModels(own, rag)
             else
                 fakePly = oldAnim
             end
-            self[getup and "GetupAnimModel" or "FakePlyModel"] = anim 
+            self[getup and "GetupAnimModel" or "FakePlyModel"] = oldAnim
         end
     end
     if IsValid(anim) and IsValid(fakePly) then

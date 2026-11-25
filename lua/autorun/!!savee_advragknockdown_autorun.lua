@@ -37,7 +37,7 @@ end
 
 -- CVs
 local cvPrefix = "savee_advragknockdown_"
-local cvTags = {FCVAR_ARCHIVE,FCVAR_REPLICATED}
+local cvTags = {FCVAR_ARCHIVE, FCVAR_REPLICATED}
 
 local function CreatePlyNPCConVar(name, defVar, tags, desc, ...)
     local cv1 = CreateConVar(istable(name) and name[1] .. "_ply_" .. name[2] or (name .. "_ply"), istable(defVar) and defVar[1] or defVar, tags, "[对玩家]" .. desc,  ...)
@@ -254,6 +254,7 @@ local tickInterval = engine.TickInterval()
 local handPosDelta = Vector(16, 0, -4)
 
 local handlingKnockdownedCmd = false
+local handlingKnockdownedCmd_InTPS = false
 
 --[[funchooks.Add("Entity.EyePos", "test1", function(self, ...)
 
@@ -609,7 +610,7 @@ for _, str in ipairs(doItOnMyAnim) do
         return __undetoured(ent, ...)
     end
 
-    funchooks.Add("Entity.Set" .. str, "Savee_AdvRagKnockdown_Syncing", override)
+    funchooks.Add("Entity." .. str, "Savee_AdvRagKnockdown_Syncing", override)
 
 end
 
@@ -1056,7 +1057,7 @@ end)]]
 
 -- ARC9的后坐力解决不了, 所以享受你的90°手动压枪 Slurp Slurp你
 funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, ang, raw, ...)
-    --[[if not raw and handlingKnockdownedCmd then
+    if not raw and handlingKnockdownedCmd and not handlingKnockdownedCmd_InTPS then
         local oldAng = cmd:GetViewAngles(true)
         --local roll = oldAng.r
         --print(roll)
@@ -1069,7 +1070,7 @@ funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection"
         oldAng:RotateAroundAxis(oldAng:Up(), delta.r)
 
         ang = oldAng
-    end]]
+    end
     return __undetoured(cmd, ang, raw, ...)
 end)
 --[[funchooks.AddPost("CUserCmd.GetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, inputs, ang, ...)
@@ -2613,7 +2614,7 @@ else
         handlingKnockdownedCmd = IsValid(ctrl)
     end)
 
-    lowpriohook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y)
+    hook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y)
         
         --print(cmd:GetMouseY(), y)
         local ctrl = getController(LocalPlayer())
@@ -2741,6 +2742,7 @@ else
 
         local drawPly = newResult.drawviewer
         local result = self:CalcView(ply, (newResult.origin or pos) - pos, newResult.angles or ang, newResult.fov or fov, drawPly) or newResult
+        handlingKnockdownedCmd_InTPS = drawPly
 
         if not result then return end
 
