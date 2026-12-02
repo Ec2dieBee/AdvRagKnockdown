@@ -1,22 +1,29 @@
 -- Ciallo
 -- 这是一个仿照(和修改)Z-City击倒/布娃娃系统的玩意(但是是TM自己想的, 太痛苦了, 太痛苦了)
--- 但是我不想让这玩意挂上各种License(保留所有权利.jpg)所以代码是自己写的, 痛苦程度参见实体的抓握部分
+-- 但是我不想让这玩意挂上各种License(保留所有权利.jpg)所以代码是自己写的, 痛苦程度参见实体的抓握部分 --2026/11/28 这句话应该是100%准确了因为我把SDK代码扣出去了(更好的兼容性, yay!)
 -- 你知道有好的方法能用但是因为你看了答案所以你不再能使用它aughhhhhhhh
 -- 大部分标日期的注释都是当时的想法(喜怒无常.jpg) 可能会过激/偏离本意 敬请谅解
 -- 
 -- ToDo: 一个正经的License
+-- Savee14702 保留一切权利(保险起见)
+-- 这个License只针对代码的原创部分, 从其它插件/SDK拿来的代码(现在应该没有了(包括SDK))受他们原本的License约束(如果我违反了哪条请告诉我我马上改) -- ToDo: 确认真的没有SDK的代码了
+-- 你可以自由使用这个插件的任何原创部分(如果有的话), 并使用这个插件做你想做的事情: 修改, 再次分发, 诸如此类
+-- 只要:
+-- · 在你使用ARKD的核心且原创的部分时, 把我的名字丢到你修改发布页的Credits里(如果存在相关条目)(如果你想的话, 甚至可以在Credits里的最底下-毕竟修改是你做的)
+-- · 不声称这个东西是100%由你开发的(就连我都不敢打包票: 有些代码是几年前的我写的哈哈)
+-- · 不把这个插件拿去商用(比如说: 因为你加了什么/改了什么而收费, 哪怕这玩意只是个单独的status)
+-- ·· 付费获得游戏内的特权(比如更快的恢复速度, 被击倒给buff啥的...)不属于该范畴, 但我个人不推荐这么做
+-- 以及: 
+-- · 我不对你用这个插件干的任何事情及其导致的后果负责(也不应该负责)
+-- · 因为使用这个插件导致的一切问题后果自负(大概就是因为杀NPC导致的崩溃, 但是这个Bug应该已经被修复了)
 
--- Savee14702 保留一切权利
--- 如果使用/修改该插件的核心部分, 请获得许可并在发布页面的Credits里加上我的名字(也别拿去商用)
--- Savee14702 All Rights Reserved.
--- If used/modified the "core" part of this addon, please ask for my permission and add my name in the "Credits" section(if it has) of your release page(Workshop page I guess)(AND NO COMMERICAL USE!)
--- 
 -- 2026/5/17 这一切全关于速度 你想要留下你的名字就必须快点, 是的这都关于名头, 你第一个弄出来这个名头就是你的
 -- 希望这不会导致什么问题, 毕竟这是80%真的(当然也有那些生不逢时的(悲))
 -- @RagKnockdown @MPNKnockdown(RagKnockdown的更全的老版本(现已遗憾离世(要不然为什么会有RKD())), 支持ClassicKnockdown(类似ZS的击倒因为我只能想到这个)(这是我的称呼))
 -- Done?: SANITY CHECK, 如果有更多需要读CTRL的玩意
 -- 
 -- 2026/8/7: 观前提醒: 本插件完全抄袭了RagKnockdown, 就连名字也一样
+-- 2026/11/28: 哦对了RKD是一坨史, 我们都应该嘲笑它(也许几年后的今天我会说ARKD是依托史.jpg)
 
 -- 感谢RNil的指导(和泌阳的hook.lua让我知道了文件名优先级越先被加载hook越先被加载)
 -- 
@@ -28,6 +35,17 @@
 -- (BVVD RKD(和我其他插件)考虑这么周全感觉会导致选择困难症和太长不看)
 
 AddCSLuaFile()
+
+local BITCOUNT_LIMBINFO = 3
+local BITCOUNT_OPERATIONINFO = 2
+
+local vector_origin, angle_zero = Vector(), Angle()
+
+local tickInterval = engine.TickInterval()
+local handPosDelta = Vector(16, 0, -4)
+
+local handlingKnockdownedCmd = false
+local handlingKnockdownedCmd_InTPS = false
 
 SAVEE_ADVRAGKNOCKDOWN_LOWPRIOHOOKS = {}
 local lowpriohook = {}
@@ -174,6 +192,45 @@ CreateClientConVar(cvPrefix .. "cl_getup_smoothtransitioninterval", "0.15", true
 
 --local clcv_perf_usecalcviewmodelview = CreateClientConVar(cvPrefix .. "cl_performance_luacode_usecalcviewmodelview", "1", true, true, "[绘制][代码相关] 是否使用武器的CalcViewModelView, 可能有神秘小Bug", 0, 1)
 
+local cv_kd_agressivemode = CreateConVar(cvPrefix .. "_luacode_agressivemode", 1, cvTags, "[必需重启]使用激进手段处理一些hook以确保功能正常运行", 0, 1)
+
+-- 理论在这: 如果一个值是Userdata, 那么它的优先级就会很JB高(直接放到**当前表**的头部), 详见wiki里的hook.Add
+-- 毕竟他们没限制对table的使用()
+SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID = SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID or {
+    "HelloHelloItsNiceToMeetYa",
+    IsValid = function() return true end
+}
+--[[if not SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID then
+    local tbl = {
+        IsValid = function() return true end
+    }
+    local meta = {
+        __index = tbl,
+        __newindex = tbl,
+    }
+    local userData = newproxy()
+    debug.setmetatable(userData, meta)
+
+    SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID = userData
+end]]
+
+local hhook = {
+    Add = function(name, id, func)
+        if cv_kd_agressivemode:GetBool() then
+            timer.Simple(tickInterval, function()
+                hook.Add(name, SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID, function(...)
+                    local tbl = {...}
+                    table.remove(tbl, 1)
+                    return func(unpack(tbl))
+                end)
+            end)
+        else
+            hook.Add(name, id, func)
+        end
+    end
+}
+
+
 local cvVars = {}
 local function addCallback(name, type, prefix)
     local cv = GetConVar(cvPrefix .. name)
@@ -245,16 +302,6 @@ local meleeHTs = {
     "ValveBiped.Bip01_L_Hand",
     "ValveBiped.Bip01_R_Hand",
 }]]
-local BITCOUNT_LIMBINFO = 3
-local BITCOUNT_OPERATIONINFO = 2
-
-local vector_origin, angle_zero = Vector(), Angle()
-
-local tickInterval = engine.TickInterval()
-local handPosDelta = Vector(16, 0, -4)
-
-local handlingKnockdownedCmd = false
-local handlingKnockdownedCmd_InTPS = false
 
 --[[funchooks.Add("Entity.EyePos", "test1", function(self, ...)
 
@@ -1059,9 +1106,9 @@ end)]]
 funchooks.Add("CUserCmd.SetViewAngles", "Savee_AdvRagKnockdown_RecoilCorrection", function(cmd, ang, raw, ...)
     if not raw and handlingKnockdownedCmd then
         local oldAng = cmd:GetViewAngles(true)
-        --[[if oldAng.r ~= 0 and ang.r == 0 then
+        if ang.r == 0 then
             ang.r = oldAng.r
-        end]]
+        end
         --local roll = oldAng.r
         --print(roll)
         --print("wdym")
@@ -2343,7 +2390,7 @@ if SERVER then
     end)
 
     -- 我们有单独的布娃娃伤害计算, 所以把这个玩意剔除掉
-    hook.Add("EntityTakeDamage", "Savee_AdvRagKnockdown_OwnerCorrection", function(rag, di)
+    hhook.Add("EntityTakeDamage", "Savee_AdvRagKnockdown_OwnerCorrection", function(rag, di)
 
         local atk = di:GetAttacker()
 
@@ -2617,11 +2664,13 @@ else
         handlingKnockdownedCmd = IsValid(ctrl)
     end)
 
-    hook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y)
-        
+    local handling
+    hhook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y)
+        if handling then return end
         --print(cmd:GetMouseY(), y)
         local ctrl = getController(LocalPlayer())
         if not IsValid(ctrl) or (x == 0 and y == 0) then return end
+        
         local rag = ctrl:GetRagdoll()
         local consc = ctrl:GetConsciousness()
 
@@ -2629,9 +2678,17 @@ else
 
         local conscLerp = math.ease.OutQuint(consc / 100)
 
-        local oldAng = cmd:GetViewAngles(true)
+        --local oldAng = cmd:GetViewAngles(true)
+        --local oldRoll = oldAng.r
 
-        local refAng = oldAng
+        handling = true
+        hook.Run("InputMouseApply", cmd, x, y)
+        handling = false
+
+        local oldAng = cmd:GetViewAngles(true)
+        --if oldAng.r == 0 then oldAng.r = oldRoll end
+
+        local refAng = oldAng * 1
 
         local eyeatt = rag:LookupAttachment("eyes")
         if cv_kd_ctrl_useheadang:GetBool() and eyeatt ~= 0 then
@@ -2730,8 +2787,9 @@ else
     local calcview_last_stored = -1
     local calcview_last_pos = vector_origin
     local calcview_last_ang = angle_zero
-    hook.Add("CalcView", "Savee_AdvRagKnockdown_CTRLHook", function(ply, pos, ang, fov, znear, zfar, fucked)
+    hhook.Add("CalcView", "Savee_AdvRagKnockdown_CTRLHook", function(ply, pos, ang, fov, znear, zfar, fucked)
         if fucked then return end
+        --print("???")
         local self = getController(ply)
         local ct = CurTime()
 
@@ -2744,7 +2802,7 @@ else
         local newResult = hook.Run("CalcView", ply, pos, ang, fov, znear, zfar, true)
 
         local drawPly = newResult.drawviewer
-        local result = self:CalcView(ply, (newResult.origin or pos) - pos, newResult.angles or ang, newResult.fov or fov, drawPly) or newResult
+        local result = self:CalcView(ply, (newResult.origin or pos) - pos, ang, fov, drawPly) or newResult -- 给fov删了, 因为和Darken217's SciFi Weapons冲突
         handlingKnockdownedCmd_InTPS = drawPly
 
         if not result then return end
@@ -2780,7 +2838,7 @@ else
     end
 
 
-    hook.Add("CalcViewModelView", "Savee_AdvRagKnockdown_CTRLHook", function(wep, vm, oldPos, oldAng, pos, ang, ...)
+    hhook.Add("CalcViewModelView", "Savee_AdvRagKnockdown_CTRLHook", function(wep, vm, oldPos, oldAng, pos, ang, ...)
         local self = getController(LocalPlayer():GetViewEntity())
         if returnCheck(self) then
             local ct = CurTime()

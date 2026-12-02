@@ -4299,7 +4299,7 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
     --print(ply:GetEyeTrace().HitPos, ply:EyeAngles(), tr.HitPos, ea)
 
     self.EyeAng = ang
-    self.LastEyeAng = LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
+    --self.LastEyeAng = ang --LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
 
     shouldDrawVM = not notDrawingVM and not noArm and self:GetAimingWeapon()
     --ply:SetViewPunchAngles(Angle())
@@ -4310,7 +4310,7 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
     --print("HYW")
     local view = {
         origin = pos,
-        angles = self.LastEyeAng,
+        angles = ang,
         fov = fov,
         drawviewer = not shouldDrawVM,
     }
