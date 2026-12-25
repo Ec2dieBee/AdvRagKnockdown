@@ -1017,7 +1017,7 @@ function ENT:RemoveSelf(killOwner)
             else
                 own:TakeDamage(own:GetMaxHealth() * 2)
             end
-        else
+        elseif own:Health() > 0 then
             self:ClearDroppedWeapon(true)
         end
     end
