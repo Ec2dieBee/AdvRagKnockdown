@@ -5,17 +5,22 @@
 -- 大部分标日期的注释都是当时的想法(喜怒无常.jpg) 可能会过激/偏离本意 敬请谅解
 -- 
 -- ToDo: 一个正经的License
--- Savee14702 保留一切权利(保险起见)
--- 这个License只针对代码的原创部分, 从其它插件/SDK拿来的代码(现在应该没有了(包括SDK))受他们原本的License约束(如果我违反了哪条请告诉我我马上改) -- ToDo: 确认真的没有SDK的代码了
--- 你可以自由使用这个插件的任何原创部分(如果有的话), 并使用这个插件做你想做的事情: 修改, 再次分发, 诸如此类
--- 只要:
--- · 在你使用ARKD的核心且原创的部分时, 把我的名字丢到你修改发布页的Credits里(如果存在相关条目)(如果你想的话, 甚至可以在Credits里的最底下-毕竟修改是你做的)
+-- 这个License只针对代码的原创部分(即, "受约束部分")
+-- 对于从其它插件/SDK拿来的代码(现在应该没有了(包括SDK))不受该License约束且应受他们原本的License约束(如果我违反了哪条请告诉我我马上改) -- ToDo: 确认真的没有SDK的代码了
+-- 未明确授予的权利默认由我个人保留(Savee14702)
+-- 如果该License在由其作者(Savee14702)发布在公开平台时与其相关条款冲突, 本License与之冲突的条目默认无效
+-- 该License的某条失效**不代表**整个License失效
+-- 在遵守以下条约时(下面简称"条约"), 你可以自由使用, 修改这个插件的任何原创部分(如果有的话), 并使用这个插件做你想做的事情: 修改, 再次分发, 诸如此类
+-- 违反条约的任何部分即视为你失去了License授予你的所有权利
+-- 条约:
+-- · 在分发使用该插件**任何受约束部分**的项目时, 如果你的项目有"贡献"或类似的栏目, 你需要加入我的名字(位置随意-毕竟修改是你做的)
 -- · 不声称这个东西是100%由你开发的(就连我都不敢打包票: 有些代码是几年前的我写的哈哈)
--- · 不把这个插件拿去商用(比如说: 因为你加了什么/改了什么而收费, 哪怕这玩意只是个单独的status)
--- ·· 付费获得游戏内的特权(比如更快的恢复速度, 被击倒给buff啥的...)不属于该范畴, 但我个人不推荐这么做
--- 以及: 
+-- · 分发使用该插件**任何受约束部分**的项目时(哪怕其作为联网服务提供), 使用了受约束部分的模块必须**公开源代码**, 本条也适用于以任何形式公开分发的, 包含受约束部分的模块/插件
+-- ·· 公开的源代码可以上不和本License冲突的其它License
+-- ·· 简单判断: 人们使用你的项目的这一部分时(大概率是布娃娃击倒部分)是否**必须**支付费用? 如果是则违反了本条 ;)
+-- 免责声明: 
 -- · 我不对你用这个插件干的任何事情及其导致的后果负责(也不应该负责)
--- · 因为使用这个插件导致的一切问题后果自负(大概就是因为杀NPC导致的崩溃, 但是这个Bug应该已经被修复了)
+-- · 在你当地法律允许的最大限度内, 因为使用这个插件导致的一切问题后果自负
 
 -- 2026/5/17 这一切全关于速度 你想要留下你的名字就必须快点, 是的这都关于名头, 你第一个弄出来这个名头就是你的
 -- 希望这不会导致什么问题, 毕竟这是80%真的(当然也有那些生不逢时的(悲))
@@ -35,11 +40,19 @@
 -- (BVVD RKD(和我其他插件)考虑这么周全感觉会导致选择困难症和太长不看)
 
 AddCSLuaFile()
+local _
 
 local BITCOUNT_LIMBINFO = 3
 local BITCOUNT_OPERATIONINFO = 2
 
 local vector_origin, angle_zero = Vector(), Angle()
+local util = util
+local math = math
+local GetConVar = GetConVar
+local IsValid = IsValid
+local Vector, Angle = Vector, Angle
+local Lerp, LerpVector, LerpAngle = Lerp, LerpVector, LerpAngle
+local WorldToLocal, LocalToWorld = WorldToLocal, LocalToWorld
 
 local tickInterval = engine.TickInterval()
 local handPosDelta = Vector(16, 0, -4)
@@ -131,12 +144,13 @@ local cv_kd_knockdown_plyinveh = CreateConVar(cvPrefix .. "knockdown_playerinveh
 local cv_kd_rag_modifyleg = CreateConVar(cvPrefix .. "rag_modifyleg", 1, cvTags, "给滑铲准备的, 允许修改腿部约束以执行更加特殊的动作", 0, 1)
 
 local cv_kd_knockdown_defaultbehaviour = CreateConVar(cvPrefix .. "knockdown_defaultbehaviour", 1, cvTags, "启用默认的击倒检测, 如果你有什么东西对击倒检测做了彻底改变可以关掉", 0, 1)
-local cv_kd_knockdown_percentdamage_enabled = CreateConVar(cvPrefix .. "knockdown_percentdamage_enabled", 1, cvTags, "允许在伤害大于玩家最大生命百分比时击倒玩家", 0, 1)
-local cv_kd_knockdown_percentdamage = CreateConVar(cvPrefix .. "knockdown_percentdamage", 0.5, cvTags, "击倒玩家所需的伤害百分比, 请注意 如果其它条件满足也是可以击倒的", 0, 1)
-local cv_kd_knockdown_mindamage = CreateConVar(cvPrefix .. "knockdown_mindamage", 10, cvTags, "击倒玩家最小所需的伤害, 请注意 如果力度足够也是可以击倒的", 0)
-local cv_kd_knockdown_mindamageforce = CreateConVar(cvPrefix .. "knockdown_mindamageforce", 3500, cvTags, "击倒玩家最小所需的伤害力度, 请注意 如果伤害足够也是可以击倒的", 0)
-local cv_kd_knockdown_physgun = CreateConVar(cvPrefix .. "knockdown_physicsgun", 0, cvTags, "允许使用物理枪捡起可击倒实体", 0, 1)
-local cv_kd_knockdown_gravgun = CreateConVar(cvPrefix .. "knockdown_gravitygun", 0, cvTags, "允许使用重力枪推倒实体(如果游戏允许)", 0, 1)
+local cv_kd_knockdown_chance = CreateConVar(cvPrefix .. "knockdown_chance", 1, cvTags, "条件满足时击倒实体的几率, 此项无视hook结果", 0, 1)
+local cv_kd_knockdown_percentdamage_enabled = CreateConVar(cvPrefix .. "knockdown_percentdamage_enabled", 1, cvTags, "允许在伤害大于实体最大生命百分比时击倒实体", 0, 1)
+local cv_kd_knockdown_percentdamage = CreateConVar(cvPrefix .. "knockdown_percentdamage", 0.5, cvTags, "击倒实体所需的伤害百分比, 请注意 如果其它条件满足也是可以击倒的", 0, 1)
+local cv_kd_knockdown_mindamage = CreateConVar(cvPrefix .. "knockdown_mindamage", 10, cvTags, "击倒实体最小所需的伤害, 请注意 如果力度足够也是可以击倒的", 0)
+local cv_kd_knockdown_mindamageforce = CreateConVar(cvPrefix .. "knockdown_mindamageforce", 3500, cvTags, "击倒实体最小所需的伤害力度, 请注意 如果伤害足够也是可以击倒的", 0)
+local cv_kd_knockdown_physgun = CreateConVar(cvPrefix .. "knockdown_physicsgun", 0, cvTags, "允许使用物理枪在拾起可击倒实体时将其击倒(像GoreBox?)", 0, 1)
+local cv_kd_knockdown_gravgun = CreateConVar(cvPrefix .. "knockdown_gravitygun", 0, cvTags, "允许使用重力枪击倒某些实体(如果游戏允许)", 0, 1)
 
 local cv_kd_knockdown_velocity = CreateConVar(cvPrefix .. "knockdown_velocity", 1, cvTags, "[总开关] 在实体速度过高时击倒实体", 0, 1)
 local cv_kd_knockdown_velocity_ply, cv_kd_knockdown_velocity_npc = CreatePlyNPCConVar(cvPrefix .. "knockdown_velocity", 1, cvTags, "在速度过高时击倒实体", 0, 1)
@@ -150,16 +164,19 @@ local cv_kd_damagecalc_usetakedamage = CreateConVar(cvPrefix .. "knockdown_useta
 local cv_kd_ctrl_useheadang = CreateConVar(cvPrefix .. "control_useheadangles", 0, cvTags, "在玩家转动视角时使用玩家目前的头部朝向计算, 可能会导致无法舒适翻滚", 0, 1)
 local cv_kd_ctrl_luacode_uselocaleyeangles = CreateConVar(cvPrefix .. "control_luacode_uselocaleyeangles", 1, cvTags, "[手感][代码相关] 将要设置的EyeAngles\"局部化\"(经过Roll旋转), 可以解决部分武器包的武器后坐力垂直于地面的问题, 但可能有其它奇怪的现象", 0, 1)
 local cv_kd_ctrl_luacode_dontclampeyeang = CreateConVar(cvPrefix .. "control_luacode_dontclampeyeang", 1, cvTags, "[手感] 瞄准时不钳制玩家的视角(roll仍然会被锁住), 对部分eye设置的很史的模型有奇效, 同时在手感上也和ZCity相似", 0, 1)
+CreateConVar(cvPrefix .. "luacode_preplayerdraw_disabled", 0, cvTags, "[代码相关] 用以解决第一人称下部分武器包的显示问题", 0, 1)
+CreateConVar(cvPrefix .. "luacode_postplayerdraw_disabled", 0, cvTags, "[代码相关] 用以解决第一人称下部分武器包的显示问题, 干预额外附件(JMod的护甲)显示", 0, 1)
 
 local cv_kd_perf_luacode_nexttick = CreateConVar(cvPrefix .. "performance_luacode_nexttick", 0.01, cvTags, "[性能][代码相关] 下次统一运行控制器Tick()的时间, 这个值越大布娃娃效果越拉跨(但性能会好点我猜), 不建议大于0.03", 0)
 local cv_kd_perf_luacode_ctrlamnt = CreateConVar(cvPrefix .. "performance_luacode_maxprocessedcontroller", 10, cvTags, "[性能][代码相关] 一tick间隔(或者是你设置的tick间隔)处理的控制器数量, 设置为0则无上限", 0)
 local cv_kd_perf_luacode_tracelevel = CreateConVar(cvPrefix .. "performance_luacode_tracelevel", 4, cvTags, "[性能][代码相关] 查找Trace的层数, 越高越\"广泛\", 操作涉及到布娃娃的面越广, 但有潜在的性能消耗(低于4的话工具枪无法选择布娃娃)", 0)
-local cv_kd_perf_luacode_deltamul = CreateConVar(cvPrefix .. "performance_luacode_deltamul", 1, cvTags, "[性能][代码相关][需重启] ShadowControl运算中delta的乘数, 把它调低会增大肢体移动速度(但过低有问题) 不要让它为0, 如果你在用其它的物理引擎建议把这个设为0.5", 0)
+local cv_kd_perf_luacode_deltamul = CreateConVar(cvPrefix .. "performance_luacode_deltamul", 1, cvTags, "[性能][代码相关][需刷新] ShadowControl运算中delta的乘数, 把它调低会增大肢体移动速度(但过低有问题) 不要让它为0, 如果你在用其它的物理引擎建议把这个设为0.5", 0)
 --local cv_kd_perf_luacode_usecustomdraw = CreateConVar(cvPrefix .. "performance_luacode_usecustomdraw", 1, cvTags, "[性能][代码相关] TBA", 0, 1)
 --local cv_kd_agressivecompability = CreateConVar(cvPrefix .. "agressivecompability", 0, cvTags, "通过覆盖其它钩子", 0)
 
 CreateConVar(cvPrefix .. "rag_minmasslimit", 1, cvTags, "设置布娃娃特定部位的最小重量, 并降低布娃娃其它部位的重量. 对于物理部件特多的布娃娃可能会有Bug, 关掉这个会导致特定模型伸手可以飞天", 0, 1)
 CreateConVar(cvPrefix .. "rag_forcedmass", 0, cvTags, "强制设置布娃娃特定部位的重量, 如果你在用部分二次元模型可以打开", 0, 1)
+CreateConVar(cvPrefix .. "rag_forcemul", 1, cvTags, "对布娃娃施加力的乘数, 调低可能会更真实但更软", 0)
 
 CreateConVar(cvPrefix .. "surfing", 1, cvTags, "允许滑行等\"机动性动作\", 实际上会在每physicssimulate给布娃娃施加力所以可能会有性能问题", 0, 1)
 CreateConVar(cvPrefix .. "surfing_requireducking", 0, cvTags, "需要按住下蹲键才能进行\"滑行\"", 0, 1)
@@ -187,12 +204,13 @@ local clcv_ctrl_reversedaiming = CreateClientConVar(cvPrefix .. "cl_control_reve
 local clcv_ctrl_aim = CreateClientConVar(cvPrefix .. "cl_control_autoaim", "0", true, true, "[仅自定义按键可用时] 击倒时默认开启瞄准(0: 关闭, 1: 仅主动击倒, 2: 任何情况下被击倒(需要服务器打开相关设置!))", 0, 2) -- ToDo: 把2加上
 CreateClientConVar(cvPrefix .. "cl_control_altaimkey", "0", true, true, "[仅按住E可用时] 按住[慢走键](默认是LAlt)进行瞄准", 0, 1)
 CreateClientConVar(cvPrefix .. "cl_getup_smoothtransitioninterval", "0.15", true, true, "在起身后视角在和老视角和实际视角的过渡时间, 总而言之就是能让起身的视角转换看上去丝滑一点(我相信你不会把它改成1以上的值)", 0)
+local clcv_luacode_nopredrawplayer = CreateClientConVar(cvPrefix .. "cl_luacode_disablepreplayerdrawwhilenotaiming", 0, true, true, "在非瞄准状态下关闭PrePlayerDraw(也就是插件通常控制玩家骨骼的部分), 这是无差别打击-会干预正常插件运行(并且效果不好)", 0, 1)
 --CreateClientConVar(cvPrefix .. "cl_contrl_rollspdmul_sprint", "1.5", true, true, "在起身后视角在和老视角和实际视角的过渡时间, 总而言之就是能让起身的视角转换看上去丝滑一点(我相信你不会把它改成1以上的值)", 0)
 --CreateClientConVar(cvPrefix .. "cl_contrl_rollspdmul_walk", "0.5", true, true, "在起身后视角在和老视角和实际视角的过渡时间, 总而言之就是能让起身的视角转换看上去丝滑一点(我相信你不会把它改成1以上的值)", 0)
 
 --local clcv_perf_usecalcviewmodelview = CreateClientConVar(cvPrefix .. "cl_performance_luacode_usecalcviewmodelview", "1", true, true, "[绘制][代码相关] 是否使用武器的CalcViewModelView, 可能有神秘小Bug", 0, 1)
 
-local cv_kd_agressivemode = CreateConVar(cvPrefix .. "_luacode_agressivemode", 1, cvTags, "[必需重启]使用激进手段处理一些hook以确保功能正常运行", 0, 1)
+local cv_kd_agressivemode = CreateConVar(cvPrefix .. "luacode_agressivemode", 0, cvTags, "[需重进地图]使用激进手段处理一些hook以确保功能正常运行, 希望你永远也用不上这个", 0, 1)
 
 -- 理论在这: 如果一个值是Userdata, 那么它的优先级就会很JB高(直接放到**当前表**的头部), 详见wiki里的hook.Add
 -- 毕竟他们没限制对table的使用()
@@ -216,17 +234,16 @@ end]]
 
 local hhook = {
     Add = function(name, id, func)
+        -- 这是TM的双重保险
         if cv_kd_agressivemode:GetBool() then
             timer.Simple(tickInterval, function()
-                hook.Add(name, SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID, function(...)
-                    local tbl = {...}
-                    table.remove(tbl, 1)
-                    return func(unpack(tbl))
+                --hook.Remove(name, id)
+                hook.Add(name, SAVEE_ADVRAGKNOCKDOWN_AGGRHOOKID, function(_, ...)
+                    return func(...)
                 end)
             end)
-        else
-            hook.Add(name, id, func)
         end
+        hook.Add(name, id, func)
     end
 }
 
@@ -472,8 +489,11 @@ for _, str in ipairs(trs) do
             data.getRaw = true
             return __undetoured(data, ...)
         end
+
+        if data.modifiedByARKD then return __undetoured(data, ...) end
         --if SERVER then ErrorNoHalt(trace) end
 
+        data.modifiedByARKD = true
         local filter = data.filter
         --print(filter)
         if istable(filter) then
@@ -873,24 +893,32 @@ funchooks.Add("Entity.EyeAngles", "Savee_AdvRagKnockdown_Sync", function(ply, ra
 
     --print(sysTime - lastSysTime_EyeAngles)
     local cache = ctrl.VarCaches["EyeAng"]
-    if lastSysTime_EyeAngles >= sysTime and cache then 
-        return Angle(cache.p, cache.y, cache.r)
+    if lastSysTime_EyeAngles >= sysTime and isangle(cache) then 
+        --print(cache, cache.r)
+        return cache --Angle(cache.p, cache.y, cache.r)
     end
 
 
     lastSysTime_EyeAngles = sysTime + tickInterval * 0.01
 
     local ea = ctrl:GetAimEyeAngles()
-    ea.z = 0
+    --ea.z = 0
     ea:Normalize()
 
-    local final = SERVER and ea or LerpAngle(FrameTime(), ctrl.LastEyeAng or ea, ea)
-    --print(final)
-    ctrl.VarCaches["EyeAng"] = final
+    local final = ea --SERVER and ea or LerpAngle(FrameTime(), ctrl.LastEyeAng or ea, ea)
+    --print("fin", final)
+    ctrl.VarCaches["EyeAng"] = final * 1
 
     return final
    
 
+end)
+
+funchooks.Add("Entity.WorldSpaceCenter", "Savee_AdvRagKnockdown_Sync", function(ply, raw, ...)
+    local ctrl = getController(ply)
+    if raw or not IsValid(ctrl) then return __undetoured(ply, raw, ...) end
+
+    return __undetoured(ctrl:GetRagdoll(), raw, ...)
 end)
 
 funchooks.Add("Entity.SetMoveType", "Savee_AdvRagKnockdown_Bypass", function(ply, var, raw, ...)
@@ -913,15 +941,26 @@ funchooks.Add("Player.SetEyeAngles", "Savee_AdvRagKnockdown_Sync", function(ply,
     local ctrl = getController(ply)
     if not IsValid(ctrl) then return __undetoured(ply, ang, raw, ...) end
     local oldAng = ctrl:GetAimEyeAngles()
-    local roll = oldAng.r
+    --local roll = oldAng.r
 
-    --[[local delta = ang - oldAng
-    delta:RotateAroundAxis(oldAng:Forward(), roll)
+    --ang.r = 0
+    --oldAng.r = 0
+    local delta = ang - oldAng
+    --print(delta)
+    --delta:RotateAroundAxis(delta:Up(), roll)
+    --print(delta)
 
-    ang = oldAng + delta]]
+    --ang = oldAng + delta
 
-    ang.r = roll
+    -- 假定这个是后坐力
+    if cvVars.control_luacode_uselocaleyeangles and oldAng.r == ang.r then
+        _, ang = LocalToWorld(vector_origin, delta, vector_origin, oldAng)
+    else
+        ang.r = oldAng.r
+    end
+    --ang:RotateAroundAxis(ang:Forward(), -roll)
 
+    ctrl.VarCaches["EyeAng"] = ang
     return __undetoured(ply, ang, raw, ...)
    
 end)
@@ -991,6 +1030,7 @@ funchooks.AddPost("Entity.SetPos", "Savee_AdvRagKnockdown_Sync", function(ply, i
         pObj:EnableMotion(false)
         pObj:SetPos(pos + wtl)
         pObj:EnableMotion(oldState)
+        --print("??")
     end
 
     return __undetoured(ply, inputs, ...)
@@ -1058,10 +1098,10 @@ funchooks.Add("Player.GetAimVector", "Savee_AdvRagKnockdown_Sync", function(ply,
     local rag = ctrl:GetRagdoll()
     local bone = rag:LookupBone("ValveBiped.Bip01_R_Hand")
 
-    local eyeatt = rag:LookupAttachment("eyes")
-    if not bone or eyeatt == 0 then return __undetoured(ply, raw, ...) end
+    --local eyeatt = rag:LookupAttachment("eyes")
+    --if not bone or eyeatt == 0 then return __undetoured(ply, raw, ...) end
 
-    local eyepos = rag:GetAttachment(eyeatt).Pos
+    --local eyepos = rag:GetAttachment(eyeatt).Pos
 
     local handpos, handang = rag:GetBonePosition(bone)
     handpos, handang = LocalToWorld(handPosDelta, Angle(), handpos, handang)
@@ -1324,6 +1364,7 @@ end)
 
 -- 所以你不必要在空中蹲下然后发现自己起不来
 -- 就当是在穿墙吧
+-- 2026/11/我忘了: 把SDK代码扣出去以应用自己的License 
 hook.Add("SetupMove", "Savee_AdvRagKnockdown_RagMoveOverride", function(ply, mv)
     
     local ctrl = ply.Savee_AdvRagKnockdown_Controller
@@ -1516,7 +1557,7 @@ if SERVER then
             if not cv_kd_playdead_chance_constant:GetBool() and dmg < mindmg then return false end
 
             local percent = math.Clamp(math.Clamp(dmg, mindmg, maxdmg) / (maxdmg - mindmg), cv_kd_playdead_chance_min:GetFloat(), cv_kd_playdead_chance_max:GetFloat())
-            return math.Rand(0, 1) <= percent
+            return math.Rand(0.01, 1) <= percent
         end
 
         return false
@@ -1771,13 +1812,13 @@ if SERVER then
 
     end
 
-    local function doKnockdownDetection(ent, di, take)
+    local function doKnockdownDetection(ent, di, take, nowepdrop)
 
         if not cv_kd_enabled:GetBool() or not cv_kd_knockdown_defaultbehaviour:GetBool() then return end
 
         --print(take)
         --print(take)
-        if not take or not ent:LookupBone("ValveBiped.Bip01_Pelvis") then return end
+        if not take then return end
 
         --if ent:IsPlayer() and ent:Health() > 35 then return end
         --if ent:IsPlayer() then return end
@@ -1798,6 +1839,8 @@ if SERVER then
 
             if not (cv_kd_knockdown_percentdamage_enabled:GetBool() and dmg / ent:GetMaxHealth() > cv_kd_knockdown_percentdamage:GetFloat()) 
             and (dmg <= cv_kd_knockdown_mindamage:GetFloat() and di:GetDamageForce():Length() < cv_kd_knockdown_mindamageforce:GetFloat()) then return end
+
+            if cv_kd_knockdown_chance:GetFloat() < math.Rand(0.01, 1) then return end
         end
             --print(ent:Health())
         --if dmg >= ent:Health() or ent:Health() <= 0 then return end
@@ -1817,8 +1860,8 @@ if SERVER then
         local isPly = ent:IsPlayer()
         local playdead = canPlayDead(ent, di)
         local ctrl = doKnockdown(ent, di, nil, playdead)
-        if IsValid(ctrl) then
-            local rng = math.Rand(0, 1)
+        if not nowepdrop and IsValid(ctrl) then
+            local rng = math.Rand(0.01, 1)
             if (playdead and 
             (isPly and cv_kd_dropweapon_chance_playdead_ply or cv_kd_dropweapon_chance_playdead_npc) or (isPly and cv_kd_dropweapon_chance_ply or cv_kd_dropweapon_chance_npc)):GetFloat() > rng then 
                 timer.Simple(tickInterval, function()
@@ -1846,7 +1889,7 @@ if SERVER then
         table.remove(rag.Constraints)
     end
 
-    function Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, bchild, bparent, minAng, maxAng, fric)
+    function Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, bchild, bparent, minAng, maxAng, fric, ent)
         if not IsValid(rag) or not bchild or not bparent then return end
         if not rag:LookupBone(bparent) or not rag:LookupBone(bchild) then return end
 
@@ -1870,13 +1913,15 @@ if SERVER then
 
         --lHandP:ClearGameFlag(FVPHYSICS_PART_OF_RAGDOLL)
         --lHandP:ClearGameFlag(FVPHYSICS_MULTIOBJECT_ENTITY)
-
-        local ent = ents.Create("base_anim")
-        ent:SetModel(rag:GetModel())
-        ent:SetPos(rag:GetPos())
-        ent:SetNoDraw(true)
-        ent:DrawShadow(false)
-        ent:Spawn()
+        local gotAnEnt = IsValid(ent)
+        if not gotAnEnt then
+            ent = ents.Create("base_anim")
+            ent:SetModel(rag:GetModel())
+            ent:SetPos(rag:GetPos())
+            ent:SetNoDraw(true)
+            ent:DrawShadow(false)
+            ent:Spawn()
+        end
 
         -- 我希望布娃娃的相对骨骼修改始终如一
         -- constraint.AdvBallsocket局部过头(即相对当前角度), 需要复原才行
@@ -1886,7 +1931,7 @@ if SERVER then
         local handPos, handAng = childMtx:GetTranslation(), childMtx:GetAngles()
 
         --SafeRemoveEntityDelayed(ent, tickInterval)
-        ent:Remove()
+        if not gotAnEnt then ent:Remove() end
     
         lArmP:SetPos(armPos)
         lArmP:SetAngles(armAng)
@@ -1906,18 +1951,20 @@ if SERVER then
         --lHandP:SetAngles(correctedAng)
         local const = constraint.AdvBallsocket(rag, rag, lArm, lHand, wtlLH, nil, 0, 0, minAng.p, minAng.y, minAng.r, maxAng.p, maxAng.y, maxAng.r, fric, fric, fric, 0, 1)
         doConstStuffs(ctrl, const, rag)
+        const = constraint.NoCollide(rag, rag, lHand, lArm, true)
+        doConstStuffs(ctrl, const, rag)
 
         -- 叛徒, btw绳子救不了VPhysics
         --local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0, 0, 0, 0, "", 1)
         --doConstStuffs(ctrl, const2, rag)
-        
-        rag:RemoveInternalConstraint(lHand)
 
         lArmP:SetPos(oldArmPos)
         lArmP:SetAngles(oldArmAng)
-        
+    
         lHandP:SetPos(oldHandPos)
         lHandP:SetAngles(oldHandAng)
+
+        rag:RemoveInternalConstraint(lHand)
 
         -- ?
         --doConstStuffs(ctrl, const, rag)
@@ -1939,27 +1986,57 @@ if SERVER then
         --print("Approved By Queen JIAFEI 100%")
 
     end
+    local replaceConst = Savee_AdvRagKnockdown_ReplaceRagConstraint
 
+    -- ToDo: 修复和propotions(拼写.jpg)的冲突, 主要体现在RagConstraint上 Slvrp Slvrp你
+    --[[local function restorePos(tbl)
+        for _, data in ipairs(tbl) do
+            local pObj = data[1]
+            pObj:SetPos(data[2])
+            pObj:SetAngles(data[3])
+            pObj:Wake()
+        end
+    end]]
     function Savee_AdvRagKnockdown_ReplaceRagConstraints(rag, pObjs)
         local ctrl = getController(rag)
 
+        --[[local posData = {}
+        for _, data in pairs(pObjs) do
+            if not data.physBone then continue end
+            local pObj = data.pObj
+            posData[#posData + 1] = {pObj, pObj:GetPos(), pObj:GetAngles()}
+        end]]
+
+        local ent = ents.Create("base_anim")
+        ent:SetModel(rag:GetModel())
+        ent:SetPos(rag:GetPos())
+        ent:SetNoDraw(true)
+        ent:DrawShadow(false)
+        ent:Spawn()
+
         local angMax = Angle(75, 80, 80)
-        Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Hand", "ValveBiped.Bip01_L_Forearm", -angMax, angMax, 0)
-        Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Hand", "ValveBiped.Bip01_R_Forearm", -angMax, angMax, 0)
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Hand", "ValveBiped.Bip01_L_Forearm", -angMax, angMax, 0, ent)
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Hand", "ValveBiped.Bip01_R_Forearm", -angMax, angMax, 0, ent)
     
-        Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_Head1", "ValveBiped.Bip01_Spine2", -Angle(15, 60, 50), Angle(15, 40, 50), 0)
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_Head1", "ValveBiped.Bip01_Spine2", -Angle(15, 60, 50), Angle(15, 40, 50), 0, ent)
 
         --angMax = Angle(80, 80, 80)
         --Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_L_UpperArm", "ValveBiped.Bip01_Spine2", -angMax, angMax, 0)
         --Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_R_UpperArm", "ValveBiped.Bip01_Spine2", -angMax, angMax, 0)
 
-        if not cv_kd_rag_modifyleg:GetBool() then return end
+        if not cv_kd_rag_modifyleg:GetBool() then 
+            ent:Remove()
+            --restorePos(posData)
+            return 
+        end
 
         angMax = Angle(75, 60, 60)
         local angMin = Angle(-40, -60, -100)
-        Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0)
-        Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0)
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0, ent)
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0, ent)
             
+        ent:Remove()
+        --restorePos(posData)
 
     end
 
@@ -2201,7 +2278,7 @@ if SERVER then
 
         if not IsValid(ctrl) or ctrl.EmittingSound then return end
         if ctrl.NPCState_Unconsciousness 
-        or ctrl.PlayDead and math.Rand(0, 1) > cv_kd_playdead_npc_soundemitchance:GetFloat() 
+        or ctrl.PlayDead and math.Rand(0.01, 1) > cv_kd_playdead_npc_soundemitchance:GetFloat() 
         then return false end
     end)
     
@@ -2261,7 +2338,7 @@ if SERVER then
         if not cv_kd_knockdown_physgun:GetBool() and not ctrl then return end
 
         if not hook.Run("PhysgunPickup", ply, ent, true) then return false end
-        local result = ctrl or doKnockdownDetection(ent, nil, true)
+        local result = ctrl or doKnockdownDetection(ent, nil, true, true)
         if result then
             getController(ent).CollisionGroupChangedByPickup = true
             ent:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
@@ -2558,6 +2635,28 @@ if SERVER then
     end)
 
     -- 兼容
+
+    -- 你将见证我那 超市神明的代码
+    hook.Add("Savee_AdvRagKnockdown_ShouldKnockdown", "Savee_AdvRagKnockdown_Compability", function(ent)
+        if ent:GetNW2Bool("EvilDown") then return false end
+    end)
+
+    hook.Add("EvilDown", "Savee_AdvRagKnockdown_DoRagdoll", function(ent, rag)
+        local ctrl = getController(ent)
+        if not IsValid(ctrl) then return end
+        local ourRag = ctrl:GetRagdoll()
+        if not IsValid(ourRag) then return end
+
+        for i = 0, rag:GetPhysicsObjectCount() - 1 do
+            local pObj, ourpObj = rag:GetPhysicsObjectNum(i), ourRag:GetPhysicsObjectNum(i)
+            pObj:SetPos(ourpObj:GetPos())
+            pObj:SetAngles(ourpObj:GetAngles())
+            pObj:SetVelocityInstantaneous(ourpObj:GetVelocity())
+        end
+
+        ctrl:Remove()
+    end)
+
     -- 你兼容了个几把
     -- ToDo: 确认这真的兼容了
     hook.Add("BSMod_KillMoveStarted", "Savee_AdvRagKnockdown_PosCorrection", function(ply, tar)
@@ -2665,7 +2764,7 @@ else
     end)
 
     local handling
-    hhook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y)
+    hhook.Add("InputMouseApply", "Savee_AdvRagKnockdown_ViewControl", function(cmd, x, y, oldAng, ...)
         if handling then return end
         --print(cmd:GetMouseY(), y)
         local ctrl = getController(LocalPlayer())
@@ -2679,14 +2778,21 @@ else
         local conscLerp = math.ease.OutQuint(consc / 100)
 
         --local oldAng = cmd:GetViewAngles(true)
-        --local oldRoll = oldAng.r
+        local oldRoll = oldAng.r
 
         handling = true
-        hook.Run("InputMouseApply", cmd, x, y)
+        hook.Run("InputMouseApply", cmd, x, y, oldAng * 1, ...)
         handling = false
 
-        local oldAng = cmd:GetViewAngles(true)
-        --if oldAng.r == 0 then oldAng.r = oldRoll end
+        local newAng = cmd:GetViewAngles(true)
+        if newAng ~= oldAng then 
+            -- 看起来有人帮我们修改了这些东西, 挺好
+            cmd:SetViewAngles(oldAng + (newAng - oldAng) * conscLerp, true)
+            --print("?")
+            return true 
+        end
+
+        if newAng.r == 0 then newAng.r = oldRoll end
 
         local refAng = oldAng * 1
 
@@ -2784,11 +2890,12 @@ else
 
     -- 类似Z-City那样的"平滑转换"
 
+    local handling
     local calcview_last_stored = -1
     local calcview_last_pos = vector_origin
     local calcview_last_ang = angle_zero
     hhook.Add("CalcView", "Savee_AdvRagKnockdown_CTRLHook", function(ply, pos, ang, fov, znear, zfar, fucked)
-        if fucked then return end
+        if fucked or handling then return end
         --print("???")
         local self = getController(ply)
         local ct = CurTime()
@@ -2799,10 +2906,12 @@ else
 
             return calcview_last_stored + calcview_transtime >= ct and hook.Run("CalcView", ply, LerpVector(lerp, calcview_last_pos, pos), LerpAngle(lerp, calcview_last_ang, ang), fov, znear, zfar, true) or nil
         end
+        handling = true
         local newResult = hook.Run("CalcView", ply, pos, ang, fov, znear, zfar, true)
+        handling = false
 
         local drawPly = newResult.drawviewer
-        local result = self:CalcView(ply, (newResult.origin or pos) - pos, ang, fov, drawPly) or newResult -- 给fov删了, 因为和Darken217's SciFi Weapons冲突
+        local result = self:CalcView(ply, (newResult.origin or pos) - pos, newResult.angles or ang, fov, drawPly) or newResult -- 给fov删了, 因为和Darken217's SciFi Weapons冲突
         handlingKnockdownedCmd_InTPS = drawPly
 
         if not result then return end
@@ -2858,6 +2967,16 @@ else
         return self:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang, ...)
     
     end)
+
+    hhook.Add("PrePlayerDraw", "Savee_AdvRagKnockdown_AntiTPIK", function(ply)
+        if not clcv_luacode_nopredrawplayer:GetBool() then return end
+        local ctrl = getController(ply)
+        if IsValid(ctrl) and not ctrl:GetAimingWeapon() then
+            ply:SetupBones()
+            return false 
+        end
+    end)
+
     hook.Add("PreDrawPlayerHands", "Savee_AdvRagKnockdown_CTRLHook", function(...)
         local self = getController(LocalPlayer():GetViewEntity())
         if returnCheck(self) then return end
@@ -3021,12 +3140,28 @@ else
 
     -- 兼容
 
-    hook.Add("ARC9_Hook_BlockTPIK", "Savee_AdvRagKnockdown_BlockTPIK", function(wep)
+    --[[hook.Add("ARC9_Hook_BlockTPIK", "Savee_AdvRagKnockdown_BlockTPIK", function(wep)
         local own = wep:GetOwner()
         local ent = own:GetNW2Entity("Savee_AdvRagKnockdown_Controller")
         --print(ent)
         if not IsValid(ent) then return end
         if not ent:GetAimingWeapon() or ent:GetLArmDelta() > 0.15 then return true end
+    end)]]
+
+    local function blockFunc(wep)
+        local own = wep:IsWeapon() and wep:GetOwner() or wep
+        local ent = own:GetNW2Entity("Savee_AdvRagKnockdown_Controller")
+        --print(ent)
+        if not IsValid(ent) then return end
+        if not ent:GetAimingWeapon() or ent:GetLArmDelta() > 0.15 then return true end
+    end
+
+    timer.Simple(tickInterval, function()
+        local hooks = hook.GetTable()
+        for name, _ in pairs(hooks) do
+            if not string.find(string.lower(name), "ik") then continue end
+            hook.Add(name, "Savee_AdvRagKnockdown_BlockTPIK", blockFunc)
+        end
     end)
 
     hook.Add("PreDrawBody", "Savee_AdvRagKnockdown_BlockBody", function()

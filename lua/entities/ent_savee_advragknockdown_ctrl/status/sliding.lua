@@ -43,8 +43,10 @@ function STATUS:OnAnimationCaculated(pObjs, shadowCtrls)
     local ang = groundTr.HitNormal:Angle()
     
     local _, angDiff = WorldToLocal(vector_origin, aea, vector_origin, velAng)
-    local left = math.abs(aea.r) <= 5 and angDiff.y >= 0 or aea.r < 0
+    local left = math.abs(aea.r) <= 3 and angDiff.y >= (self.Left and 3 or -3) or aea.r < (self.Left and 3 or -3)
     local id = left and 1 or 2
+
+    self.Left = left
 
     --print(left, math.floor(aea.r) < 0, math.floor(angDiff.y) > 0)
     local _, angFace = LocalToWorld(vector_origin, Angle(0, 90, 0), vector_origin, aea)

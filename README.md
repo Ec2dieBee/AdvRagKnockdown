@@ -37,3 +37,8 @@ AI doesn't write any functional(?) code here, and I will never let it do so
 if one day I changed my mind, this text will be changed  
  
 (My brain is written by AI so I'm an AD/ND(Artificial(In social ascepts)/Natural(In biological ascepts) Dumbass) now, wow)
+# ND Involvement(IDK WHY I WROTE THIS)(BRO WTF)
+This addon is mainly(99%-100%) created by ND!
+ND/NI Coding Model Used: 
+1. SaveesRottenBrain-0.6Y : 5% 
+2. SaveesRottenBrain-1.5Y : 95% 

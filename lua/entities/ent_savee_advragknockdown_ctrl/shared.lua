@@ -57,12 +57,16 @@ local noArmVal = 55
     ["models/weapons/cstrike/c_mach_m249para.mdl"] = true,
 }]]
 
+-- 你知道吗: 引用local值可以加快你的运行速度
 local util = util
 local math = math
 local GetConVar = GetConVar
 local IsValid = IsValid
 local rawget = rawget
 local rawset = rawset
+local Vector, Angle = Vector, Angle
+local Lerp, LerpVector, LerpAngle = Lerp, LerpVector, LerpAngle
+local WorldToLocal, LocalToWorld = WorldToLocal, LocalToWorld
 
 local blackListedSCHED
 if SERVER then -- 傻逼代码
@@ -697,6 +701,7 @@ ENT.CanSetLArmDelta = true
 ENT.CanSetRArmDelta = true
 
 ENT.NextGetUp = -1
+ENT.NextTeleport = -1
 
 --ENT.CustomOwnerRenderOverride = nil
 
@@ -722,6 +727,8 @@ ENT.OwnerModifiedEnts = {}
 
 ENT.RagPObjs = {}
 ENT.RagLastModel = ""
+
+ENT.CanResetPosition = false -- 布娃娃位置重设, 这是对原版传送的兼容
 
 ENT.GettingUp = false
 ENT.GettingUp_Crouch = false
@@ -867,14 +874,18 @@ local function modifyRagdoll(rag, pObjs, ownVel)
     
     if CLIENT or not IsValid(rag) then return end
     local ctrl = rag.Savee_AdvRagKnockdown_Controller
-    local oldVels = {}
+    -- 原本为了更好的"继承"布娃娃速度而设计, 下面是废掉它的理由
+    -- · 这东西还在初始化(也就是我们现在在做的), 理论上它不应该有速度
+    -- · 与二次元模型冲突
+    -- · 暂时还没发现去了这个会导致什么大型问题
+    --local oldVels = {}
 
     -- dumbass_define_animandphys.qci
     -- btw 为啥这里以前没有physBone检测? 这玩意稀烂了部分二次元模型的速度设置
     for i, data in pairs(pObjs) do
         local pObj = data.pObj
         if not IsValid(pObj) or not data.physBone then continue end
-        oldVels[i] = pObj:GetVelocity()
+        --oldVels[i] = pObj:GetVelocity()
         --print(oldVels[i])
         pObj:EnableMotion(false)
         pObj:AddGameFlag(FVPHYSICS_NO_IMPACT_DMG)
@@ -887,7 +898,8 @@ local function modifyRagdoll(rag, pObjs, ownVel)
         if not pObj or not data.physBone then continue end
         pObj:EnableMotion(true)
         pObj:Wake()
-        pObj:SetVelocityInstantaneous(oldVels[i] + ownVel)
+        --pObj:SetVelocityInstantaneous(oldVels[i] + ownVel)
+        pObj:SetVelocityInstantaneous(ownVel)
     end
 
     local objCount = rag:GetPhysicsObjectCount()
@@ -1005,6 +1017,8 @@ function ENT:RemoveSelf(killOwner)
             else
                 own:TakeDamage(own:GetMaxHealth() * 2)
             end
+        else
+            self:ClearDroppedWeapon(true)
         end
     end
 
@@ -1057,6 +1071,10 @@ function ENT:Initialize()
             self:SetRenderBounds(-Vector(128, 128, 128), Vector(128, 128, 128))
         end
 
+        function rag:GetPlayerColor()
+            return own:GetPlayerColor()
+        end
+
         timer.Simple(tickInterval, function()
             self.Initialized = true
         end)
@@ -1097,7 +1115,11 @@ function ENT:Initialize()
 
     self:SetRArmDelta(0)
     self:SetLArmDelta(0)
-    --print(own, "????")
+    
+    if own:IsNPC() then
+        self:SetCachedVar("NPC_MoveGoal", own:GetCurWaypointPos(), 3)
+    end
+
     local rag = self:CreateAndAttachToRagdoll(own)
     --own:SetNoDraw()
 
@@ -1139,6 +1161,7 @@ function ENT:SetupDataTables()
     --self:NetworkVar("Angle", 0, "AimEyeAngles")
 end
 
+-- 把玩家吸附到布娃娃上
 function ENT:CreateAndAttachToRagdoll(own)
     own.Savee_AdvRagKnockdown_Controller = self
     --print("??")
@@ -1177,9 +1200,9 @@ function ENT:CreateAndAttachToRagdoll(own)
         end
 
         rag = ents.Create("prop_ragdoll")
-        rag:SetModel(own:GetModel())
-        rag:SetPos(self:GetPos())
-        rag:SetAngles(own:GetAngles())
+        --rag:SetModel(own:GetModel())
+        --rag:SetPos(self:GetPos())
+        --rag:SetAngles(own:GetAngles())
 
         cloneAtoB(own, rag)
         --rag:RemoveFlags(FL_OBJECT)
@@ -1197,6 +1220,7 @@ function ENT:CreateAndAttachToRagdoll(own)
         then
             local hooks = hookTable.CreateEntityRagdoll
             for _, id in ipairs(wlCERHooks) do
+                if not hooks[id] then continue end
                 hooks[id](own, rag, true)
             end
         end
@@ -1292,7 +1316,7 @@ function ENT:CreateAndAttachToRagdoll(own)
 
     rag:AddCallback("PhysicsCollide", function(rag, data)
     
-        if not IsValid(self) or not IsValid(own) then return end
+        if not IsValid(self) or not IsValid(own) or not self.Initialized then return end
 
         local ct = CurTime()
         if self.GettingUp and ct + data.DeltaTime <= self.PreventPhysAttackTill then return end
@@ -1411,10 +1435,12 @@ function ENT:CreateAndAttachToRagdoll(own)
     
     -- BEHOLD, THE POWER OF AN ANGEL!
     own:SetMoveParent(rag)
+    own:SetLocalPos(vector_origin)
     timer.Simple(tickInterval, function() 
         if not IsValid(self) or not IsValid(rag) then return end
         --do print("KO2!") self:Remove() rag:Remove() return end
         -- [ARC9] Modern Warfare 2019 飞刀支持
+        -- 最大化减小propotion(拼写.jpg)导致的胳膊飞天问题
         modifyRagdoll(rag, pObjs, ownVel)
 
         --local oldIdealYaw = own:GetAngles().y  
@@ -1449,7 +1475,7 @@ function ENT:CreateAndAttachToRagdoll(own)
     self.m_vOwnViewOffset = own:GetViewOffset() or vector_origin
     self.m_vOwnCollisioBoundMin, self.m_vOwnCollisioBoundMax = own:GetCollisionBounds()
     
-    -- BUG: 市民有这个MOVETYPE的时候会卡列车动画
+    -- 无法解决的BUG: 市民有这个MOVETYPE的时候会卡列车动画
     -- https://github.com/ValveSoftware/source-sdk-2013/blob/b8cfb12c0e083a2ef5b2f9f9b50f3902fa034474/src/game/server/hl2/npc_citizen17.cpp#L1168
     own:SetMoveType(MOVETYPE_NONE, true)
     own:SetCollisionGroup(CUSTOM_OWNER_COLLISIONGROUP)
@@ -1764,6 +1790,10 @@ function ENT:OnRemove()
             local ea = own:EyeAngles(true)
             ea.r = 0
             own:SetEyeAngles(ea, true)
+            own:ResetHull()
+            timer.Simple(tickInterval, function()
+                own:SetEyeAngles(ea, true) -- FAILSAFE
+            end)
 
             local wep = own:GetWeapon("arkd_nullweapon")
             if IsValid(wep) then wep:Remove() end
@@ -1898,7 +1928,7 @@ end
 
 -- 给检测一个拷贝值 这样NPC就不至于报废
 local function copyVec(vec)
-    return Vector(vec.x, vec.y, vec.z)
+    return vec * 1 --Vector(vec.x, vec.y, vec.z)
 end
 
 function ENT:GetOwnOBBs()
@@ -1931,6 +1961,7 @@ function ENT:Think()
             function rag:GetPlayerColor()
                 return own:GetPlayerColor()
             end
+            --print("?")
         end
 
         if rag.RenderOverride ~= self.CustomRagRenderOverride then
@@ -2149,6 +2180,7 @@ function ENT:Think()
     end
 
     -- 检测
+
     local pelvisPos = rag:GetBonePosition(0)
     local groundTr = util.TraceHull({
         start = pelvisPos,
@@ -2530,7 +2562,7 @@ function ENT:ClearDroppedWeapon(pickup)
         weld:Remove()
     end
 
-    if pickup and (welded or (own:IsNPC() and wep:GetPos():Distance(rag:GetPos()) <= getCV("dropweapon_npc_pickupdist", "Float"))) then
+    if pickup and not IsValid(wep:GetOwner()) and (welded or (own:IsNPC() and wep:GetPos():Distance(rag:GetPos()) <= getCV("dropweapon_npc_pickupdist", "Float"))) then
         own:PickupWeapon(wep)
         own:SelectWeapon(wep:GetClass())
     end
@@ -2542,7 +2574,7 @@ end
 -- 依旧老朋友余弦定理, 再加个正弦定理
 ---@param armPos Vector 需要使用的Upperarm根骨Pos
 function ENT:GenerateNPCGrabbingPos(armPos)
-    if not armPos then ErrorNoHalt("牢大, 我胳膊呢? \n") print(debug.Trace()) end
+    if not armPos then ErrorNoHalt("牢大, 我胳膊呢? \n") print(debug.Trace()) return end
 
     ---@type NPC
     local own = self:GetOwner()
@@ -2712,22 +2744,73 @@ local legDelta = 25
 
 local deltamul = getCV("performance_luacode_deltamul", "Float")
 
-local torsoang, torsoangdamp, torsospd, torsospddamp, torsodampfactor, torsodelta = 225, 165, 0, 0, 1, isSP and 0.07 or 0.1
---local torsomovespd, torsomovespddamp, torsomovespddelta = 450, 450, 0.2
-local headang, headangdamp, headspd, headspddamp, headdampfactor, headdelta = 30, 30, 0, 0, 1, 0.1
-local handang, handangdamp, handspd, handspddamp, handdampfactor, handdelta = 350, 250, 20, 0, 0.8, 0.08
-local handaimang, handaimangdamp, handaimspd, handaimspddamp, handaimdampfactor, handaimdelta = 225, 235, 20, 0, 0.8, isSP and 0.05 or 0.08
-local armaimang, armaimangdamp, armaimspd, armaimspddamp, armaimdampfactor, armaimdelta = 225, 380, 20, 0, 0.8, 0.1
-local pelvisang, pelvisangdamp, pelvisspd, pelvisspddamp, pelvisdampfactor, pelvisdelta = 50, 10, 0, 0, 0.8, 0.15
-local legang, legangdamp, legspd, legspddamp, legsdampfactor, legsdelta = 10, 25, 0, 0, 0.5, 0.2
+-- ANTI "more than 60 upvalues"
+local shadowCtrl_torso = {
+    ang = 225,
+    angdamp = 165,
+    spd = 0,
+    spddamp = 0,
+    dampfactor = 1,
+    delta = isSP and 0.07 or 0.1,
+}
+local shadowCtrl_head = {
+    ang = 30,
+    angdamp = 30,
+    spd = 0,
+    spddamp = 0,
+    dampfactor = 1,
+    delta = 0.1,
+}
+local shadowCtrl_hand = {
+    ang = 350,
+    angdamp = 250,
+    spd = 20,
+    spddamp = 0,
+    dampfactor = 0.8,
+    delta = 0.08,
+}
+local shadowCtrl_handaim = {
+    ang = 225,
+    angdamp = 250,
+    spd = 20,
+    spddamp = 0,
+    dampfactor = 1, --我下次要是再发现你忘了这个东西 我就把你草死(恼)
+    delta = "DT",
+}
+local shadowCtrl_armaim = {
+    ang = 525,
+    angdamp = 880,
+    spd = 20,
+    spddamp = 0,
+    dampfactor = 0.8,
+    delta = 0.4,
+}
+local shadowCtrl_pelvis = {
+    ang = 50,
+    angdamp = 10,
+    spd = 0,
+    spddamp = 0,
+    dampfactor = 0.8,
+    delta = 0.15,
+}
+local shadowCtrl_leg = {
+    ang = 10,
+    angdamp = 25,
+    spd = 0,
+    spddamp = 0,
+    dampfactor = 0.5,
+    delta = 0.2,
+}
 
-torsodelta = torsodelta * deltamul
-headdelta = headdelta * deltamul
-handdelta = handdelta * deltamul
-handaimdelta = handaimdelta * deltamul
-armaimdelta = armaimdelta * deltamul
-pelvisdelta = pelvisdelta * deltamul
-legsdelta = legsdelta * deltamul
+--local torsomovespd, torsomovespddamp, torsomovespddelta = 450, 450, 0.2
+
+shadowCtrl_torso.delta = shadowCtrl_torso.delta * deltamul
+shadowCtrl_head.delta = shadowCtrl_head.delta * deltamul
+shadowCtrl_hand.delta = shadowCtrl_hand.delta * deltamul
+--shadowCtrl_handaim.delta = shadowCtrl_handaim.delta * deltamul
+shadowCtrl_armaim.delta = shadowCtrl_armaim.delta * deltamul
+shadowCtrl_pelvis.delta = shadowCtrl_pelvis.delta * deltamul
+shadowCtrl_leg.delta = shadowCtrl_leg.delta * deltamul
 
 -- 为了避免强奸你的性能 我们制作了一个Tick 用以执行那些*不得不*每Tick执行的操作
 -- 快感谢Tick吧
@@ -2837,7 +2920,7 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
     if in_duck then
 
         
-        --local pelvisAng = aea --Angle(pelvis:GetAngles().p, aea.y, aea.r)
+        --local shadowCtrl_pelvis.ang = aea --Angle(pelvis:GetAngles().p, aea.y, aea.r)
 
         --local mass = pelvis:GetMass()
         --pelvis:EnableMotion(false)
@@ -2846,56 +2929,56 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
     
         shadowCtrls["ValveBiped.Bip01_Pelvis"] = {
             angle = angFace,
-            maxspeed = pelvisspd,
-            maxspeeddamp = pelvisspddamp,
-            maxangular = pelvisang,
-            maxangulardamp = pelvisangdamp,
-            dampfactor = pelvisdampfactor,
-            delta = pelvisdelta,
+            maxspeed = shadowCtrl_pelvis.spd,
+            maxspeeddamp = shadowCtrl_pelvis.spddamp,
+            maxangular = shadowCtrl_pelvis.ang,
+            maxangulardamp = shadowCtrl_pelvis.angdamp,
+            dampfactor = shadowCtrl_pelvis.dampfactor,
+            delta = shadowCtrl_pelvis.delta,
             addMass = pelvisUseMass,
         }
         local _, lLeg = LocalToWorld(vector_origin, Angle(-45, -90 + legDelta, -90), vector_origin, angFace)
         local _, rLeg = LocalToWorld(vector_origin, Angle(-45, -90 - legDelta, -90), vector_origin, angFace)
         shadowCtrls["ValveBiped.Bip01_L_Thigh"] = {
             angle = lLeg,
-            maxspeed = legspd,
-            maxspeeddamp = legspddamp,
-            maxangular = legang,
-            maxangulardamp = legangdamp,
-            dampfactor = legsdampfactor,
-            delta = legsdelta,
+            maxspeed = shadowCtrl_leg.spd,
+            maxspeeddamp = shadowCtrl_leg.spddamp,
+            maxangular = shadowCtrl_leg.ang,
+            maxangulardamp = shadowCtrl_leg.angdamp,
+            dampfactor = shadowCtrl_leg.dampfactor,
+            delta = shadowCtrl_leg.delta,
             addMass = legUseMass,
         }
         shadowCtrls["ValveBiped.Bip01_R_Thigh"] = {
             angle = rLeg,
-            maxspeed = legspd,
-            maxspeeddamp = legspddamp,
-            maxangular = legang,
-            maxangulardamp = legangdamp,
-            dampfactor = legsdampfactor,
-            delta = legsdelta,
+            maxspeed = shadowCtrl_leg.spd,
+            maxspeeddamp = shadowCtrl_leg.spddamp,
+            maxangular = shadowCtrl_leg.ang,
+            maxangulardamp = shadowCtrl_leg.angdamp,
+            dampfactor = shadowCtrl_leg.dampfactor,
+            delta = shadowCtrl_leg.delta,
             addMass = legUseMass,
         }
         _, lLeg = LocalToWorld(vector_origin, Angle(0, 120, 0), vector_origin, lLeg)
         _, rLeg = LocalToWorld(vector_origin, Angle(0, 120, 0), vector_origin, rLeg)
         shadowCtrls["ValveBiped.Bip01_L_Calf"] = {
             angle = lLeg,
-            maxspeed = legspd,
-            maxspeeddamp = legspddamp,
-            maxangular = legang,
-            maxangulardamp = legangdamp,
-            dampfactor = legsdampfactor,
-            delta = legsdelta,
+            maxspeed = shadowCtrl_leg.spd,
+            maxspeeddamp = shadowCtrl_leg.spddamp,
+            maxangular = shadowCtrl_leg.ang,
+            maxangulardamp = shadowCtrl_leg.angdamp,
+            dampfactor = shadowCtrl_leg.dampfactor,
+            delta = shadowCtrl_leg.delta,
             addMass = legUseMass,
         }
         shadowCtrls["ValveBiped.Bip01_R_Calf"] = {
             angle = rLeg,
-            maxspeed = legspd,
-            maxspeeddamp = legspddamp,
-            maxangular = legang,
-            maxangulardamp = legangdamp,
-            dampfactor = legsdampfactor,
-            delta = legsdelta,
+            maxspeed = shadowCtrl_leg.spd,
+            maxspeeddamp = shadowCtrl_leg.spddamp,
+            maxangular = shadowCtrl_leg.ang,
+            maxangulardamp = shadowCtrl_leg.angdamp,
+            dampfactor = shadowCtrl_leg.dampfactor,
+            delta = shadowCtrl_leg.delta,
             addMass = legUseMass,
         }
         
@@ -2913,6 +2996,7 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
     local ragRUArmPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_R_UpperArm")
     local ragLFArmPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_Forearm")
     local ragRFArmPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_R_Forearm")
+    local ragLHandPos, ragRHandPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_Hand"), getBoneMatrixPosAng(rag, "ValveBiped.Bip01_R_Hand")
     local animHeadPos = fakePly:GetBonePosition(fakePly:LookupBone("ValveBiped.Bip01_Head1") or 0)
     local animLHandPos, animLHandAng = fakePly:GetBonePosition(fakePly:LookupBone("ValveBiped.Bip01_L_Hand") or fakePly:LookupBone("ValveBiped.Bip01_L_Forearm") or 0)
     local animRHandPos, animRHandAng = fakePly:GetBonePosition(fakePly:LookupBone("ValveBiped.Bip01_R_Hand") or fakePly:LookupBone("ValveBiped.Bip01_R_Forearm") or 0)
@@ -2920,14 +3004,15 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
     local nearwalling = self:GetCachedVar("NearWalling")
     local nearwallMul = (1 - nearwalling)
 
-    local torsoAngle = torso:GetAngles()
-    _, torsoAngle = LocalToWorld(vector_origin, Angle(0, 90, 90), vector_origin, torsoAngle)
-    local exRotate = torsoAngle.r
+    local torsoAng = torso:GetAngles()
+    _, torsoAng = LocalToWorld(vector_origin, Angle(0, 90, 90), vector_origin, torsoAng)
+    local exRotate = torsoAng.r
     
     local var = 50 + 25 * nearwalling
 
     if aimingWeapon and not noArm then
 
+        if self:HasDroppedWeapon() then self:ClearDroppedWeapon(true) end
         own:SetAbsVelocity(rag:GetVelocity(), true)
 
         local pos, ang = getPhysBonePosAng(pObjs, "ValveBiped.Bip01_R_Hand")
@@ -2948,37 +3033,37 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
             --secondstoarrive = 0.01,
             
             angle = angFaceTorso,
-            maxspeed = torsospd,
-            maxspeeddamp = torsospddamp,
-            maxangular = torsoang,
-            maxangulardamp = torsoangdamp,
-            dampfactor = torsodampfactor,
-            delta = torsodelta,
+            maxspeed = shadowCtrl_torso.spd,
+            maxspeeddamp = shadowCtrl_torso.spddamp,
+            maxangular = shadowCtrl_torso.ang,
+            maxangulardamp = shadowCtrl_torso.angdamp,
+            dampfactor = shadowCtrl_torso.dampfactor,
+            delta = shadowCtrl_torso.delta,
             addMass = torsoUseMass,
         }
         shadowCtrls["ValveBiped.Bip01_Head1"] = {
             --secondstoarrive = 0.15,
             
             angle = angFace,
-            maxspeed = headspd,
-            maxspeeddamp = headspddamp,
-            maxangular = headang,
-            maxangulardamp = headangdamp,
-            dampfactor = headdampfactor,
-            delta = headdelta,
+            maxspeed = shadowCtrl_head.spd,
+            maxspeeddamp = shadowCtrl_head.spddamp,
+            maxangular = shadowCtrl_head.ang,
+            maxangulardamp = shadowCtrl_head.angdamp,
+            dampfactor = shadowCtrl_head.dampfactor,
+            delta = shadowCtrl_head.delta,
             addMass = headUseMass,
         }
 
-        --[[local torsoPos, torsoAng = torso:GetPos(), torso:GetAngles()
+        --[[local torsoPos, shadowCtrl_torso.ang = torso:GetPos(), torso:GetAngles()
         --[[local torsoWalling = util.TraceHull({
             start = torsoPos,
-            endpos = torsoPos + torsoAng:Right() * 8 + torsoAng:Forward() * 2,
+            endpos = torsoPos + shadowCtrl_torso.ang:Right() * 8 + shadowCtrl_torso.ang:Forward() * 2,
             filter = own,
             mins = -bound,
             maxs = bound,
         }).Hit]]
         --print(torsoWalling)
-        --debugoverlay.Box(torsoPos + torsoAng:Right() * 5 + torsoAng:Forward() * 3, -bound, bound, 0.1, Color(155, 155, 155, 155))
+        --debugoverlay.Box(torsoPos + shadowCtrl_torso.ang:Right() * 5 + shadowCtrl_torso.ang:Forward() * 3, -bound, bound, 0.1, Color(155, 155, 155, 155))
         local larmWalling = util.TraceHull({
             start = ragLFArmPos,
             endpos = ragLFArmPos,
@@ -3060,10 +3145,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                     angle = ang,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = (data.Arm and armaimang or torsoang),
-                    maxangulardamp = (data.Arm and armaimang or torsoangdamp),
+                    maxangular = (data.Arm and shadowCtrl_armaim.ang or shadowCtrl_torso.ang),
+                    maxangulardamp = (data.Arm and shadowCtrl_armaim.ang or shadowCtrl_torso.angdamp),
                     dampfactor = 0.8,
-                    delta = armaimdelta,
+                    delta = shadowCtrl_armaim.delta,
                     noCorrection = true,
                 }
                 --print(pos)
@@ -3120,10 +3205,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 angle = angLUpperArm,
                 maxspeed = 0,
                 maxspeeddamp = 0,
-                maxangular = armaimang * (larmWalling and 0 or 1),
-                maxangulardamp = armaimangdamp,
-                dampfactor = armaimdampfactor,
-                delta = armaimdelta,
+                maxangular = shadowCtrl_armaim.ang * (larmWalling and 0 or 1),
+                maxangulardamp = shadowCtrl_armaim.angdamp,
+                dampfactor = shadowCtrl_armaim.dampfactor,
+                delta = shadowCtrl_armaim.delta,
                 addMass = handAimUseMass,
             }
             shadowCtrls["ValveBiped.Bip01_L_Forearm"] = {
@@ -3131,10 +3216,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 angle = angLForeArm,
                 maxspeed = 0,
                 maxspeeddamp = 0,
-                maxangular = armaimang,
-                maxangulardamp = armaimangdamp,
-                dampfactor = armaimdampfactor,
-                delta = armaimdelta,
+                maxangular = shadowCtrl_armaim.ang,
+                maxangulardamp = shadowCtrl_armaim.angdamp,
+                dampfactor = shadowCtrl_armaim.dampfactor,
+                delta = shadowCtrl_armaim.delta,
                 addMass = handAimUseMass,
             }
             shadowCtrls["ValveBiped.Bip01_R_UpperArm"] = {
@@ -3142,10 +3227,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 angle = angRUpperArm,
                 maxspeed = 0,
                 maxspeeddamp = 0,
-                maxangular = armaimang * (rarmWalling and 0 or 1),
-                maxangulardamp = armaimangdamp,
-                dampfactor = armaimdampfactor,
-                delta = armaimdelta,
+                maxangular = shadowCtrl_armaim.ang * (rarmWalling and 0 or 1),
+                maxangulardamp = shadowCtrl_armaim.angdamp,
+                dampfactor = shadowCtrl_armaim.dampfactor,
+                delta = shadowCtrl_armaim.delta,
                 addMass = handAimUseMass,
             }
             shadowCtrls["ValveBiped.Bip01_R_Forearm"] = {
@@ -3153,10 +3238,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 angle = angRForeArm,
                 maxspeed = 0,
                 maxspeeddamp = 0,
-                maxangular = armaimang,
-                maxangulardamp = armaimangdamp,
-                dampfactor = armaimdampfactor,
-                delta = armaimdelta,
+                maxangular = shadowCtrl_armaim.ang,
+                maxangulardamp = shadowCtrl_armaim.angdamp,
+                dampfactor = shadowCtrl_armaim.dampfactor,
+                delta = shadowCtrl_armaim.delta,
                 addMass = handAimUseMass,
             }
 
@@ -3171,24 +3256,24 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = tickInterval / 10,
                 pos = lhToLocalPos,
                 angle = lhToLocalAng,
-                maxspeed = isPly and handaimspd or 10,
-                maxspeeddamp = handaimspddamp,
-                maxangular = handaimang,
-                maxangulardamp = handaimangdamp,
-                dampfactor = handaimdampfactor,
-                delta = handaimdelta,
+                maxspeed = isPly and shadowCtrl_handaim.spd or 10,
+                maxspeeddamp = shadowCtrl_handaim.spddamp,
+                maxangular = shadowCtrl_handaim.ang,
+                maxangulardamp = shadowCtrl_handaim.angdamp,
+                dampfactor = shadowCtrl_handaim.dampfactor,
+                delta = shadowCtrl_handaim.delta,
                 addMass = handAimUseMass,
             }
             shadowCtrls["ValveBiped.Bip01_R_Hand"] = {
                 --secondstoarrive = tickInterval / 10,
                 pos = rhToLocalPos,
                 angle = Angle(0, 0, 180),
-                maxspeed = isPly and handaimspd or 10,
-                maxspeeddamp = handaimspddamp,
-                maxangular = handaimang,
-                maxangulardamp = handaimangdamp,
-                dampfactor = handaimdampfactor,
-                delta = handaimdelta,
+                maxspeed = isPly and shadowCtrl_handaim.spd or 10,
+                maxspeeddamp = shadowCtrl_handaim.spddamp,
+                maxangular = shadowCtrl_handaim.ang,
+                maxangulardamp = shadowCtrl_handaim.angdamp,
+                dampfactor = shadowCtrl_handaim.dampfactor,
+                delta = shadowCtrl_handaim.delta,
                 addMass = handAimUseMass,
             }
 
@@ -3199,11 +3284,13 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
             self:SetLArmDelta(math.Approach(self:GetLArmDelta(), 1, 0.25))
 
             --print(grabtr.Entity, grabtr.HitWorld)
-            --self.DebugMdl:SetPos(handpos + handang:Forward() * 7 + handang:Right() * 7)
+            --self.DebugMdl:SetPos(handpos + shadowCtrl_hand.ang:Forward() * 7 + shadowCtrl_hand.ang:Right() * 7)
 
             local dir = not isPly and (caches.NPC_MoveGoal - eyepos):GetNormalized() or aea:Forward()
             local ang = Angle(-5, 0, 90)
-            local targetPos = isPly and eyepos + (dir * 30 - eyeang:Up() * 2) * mdlScale or self:GenerateNPCGrabbingPos(ragLUArmPos)
+            local targetPos = isPly and 
+                LerpVector(0.5, ragLHandPos, eyepos + (dir * 30 - eyeang:Up() * 2) * mdlScale)
+                or self:GenerateNPCGrabbingPos(ragLUArmPos)
 
             if not IsValid(self.LHand_Grabbing) then
                 local angLUpperArm, angLForeArm = calcBasicArmIK(ragLUArmPos, targetPos, var + exRotate, Angle(0, 0, -90), aea)
@@ -3213,10 +3300,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                     angle = angLUpperArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
                 shadowCtrls["ValveBiped.Bip01_L_Forearm"] = {
@@ -3224,10 +3311,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                     angle = angLForeArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
 
@@ -3237,12 +3324,12 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = 0.01,
                 pos = targetPos,
                 angle = ang,
-                maxspeed = handspd * (isPly and 1 or 0.5),
-                maxspeeddamp = handspddamp,
-                maxangular = handang,
-                maxangulardamp = handangdamp,
-                dampfactor = handdampfactor,
-                delta = handdelta,
+                maxspeed = shadowCtrl_hand.spd * (isPly and 1 or 0.5),
+                maxspeeddamp = shadowCtrl_hand.spddamp,
+                maxangular = shadowCtrl_hand.ang,
+                maxangulardamp = shadowCtrl_hand.angdamp,
+                dampfactor = shadowCtrl_hand.dampfactor,
+                delta = shadowCtrl_hand.delta,
                 addMass = handUseMass,
             }
         end
@@ -3267,17 +3354,19 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
             local ang = Angle(-25, 0, 90)
 
             if not IsValid(self.LHand_Grabbing) then
-                local angLUpperArm, angLForeArm = calcBasicArmIK(ragLUArmPos, isPly and pos - right or self:GenerateNPCGrabbingPos(ragLUArmPos), var + exRotate, Angle(0, 0, -90), aea)
+                local angLUpperArm, angLForeArm = calcBasicArmIK(ragLUArmPos, 
+                isPly and LerpVector(0.5, ragLHandPos, pos - right) 
+                or self:GenerateNPCGrabbingPos(ragLUArmPos), var + exRotate, Angle(0, 0, -90), aea)
 
                 shadowCtrls["ValveBiped.Bip01_L_UpperArm"] = {
                     --secondstoarrive = tickInterval / 10,
                     angle = angLUpperArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
                 shadowCtrls["ValveBiped.Bip01_L_Forearm"] = {
@@ -3285,10 +3374,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                     angle = angLForeArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
 
@@ -3298,12 +3387,12 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = 0.01,
                 pos = pos - right,
                 angle = ang,
-                maxspeed = handspd * (isPly and 1 or 0.5),
-                maxspeeddamp = handspddamp,
-                maxangular = handang,
-                maxangulardamp = handangdamp,
-                dampfactor = handdampfactor,
-                delta = handdelta,
+                maxspeed = shadowCtrl_hand.spd * (isPly and 1 or 0.5),
+                maxspeeddamp = shadowCtrl_hand.spddamp,
+                maxangular = shadowCtrl_hand.ang,
+                maxangulardamp = shadowCtrl_hand.angdamp,
+                dampfactor = shadowCtrl_hand.dampfactor,
+                delta = shadowCtrl_hand.delta,
                 addMass = handUseMass,
             }
         end
@@ -3311,17 +3400,19 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
             local ang = Angle(-25, 0, (noArm or isMeleeHT) and 90 or 180)
             
             if not IsValid(self.RHand_Grabbing) then
-                local angRUpperArm, angRForeArm = calcBasicArmIK(ragRUArmPos, isPly and pos + right or self:GenerateNPCGrabbingPos(ragRUArmPos), -var + exRotate, Angle(0, 0, -90), aea)
+                local angRUpperArm, angRForeArm = calcBasicArmIK(ragRUArmPos, isPly 
+                and LerpVector(0.5, ragRHandPos, pos + right)
+                or self:GenerateNPCGrabbingPos(ragRUArmPos), -var + exRotate, Angle(0, 0, -90), aea)
 
                 shadowCtrls["ValveBiped.Bip01_R_UpperArm"] = {
                     --secondstoarrive = tickInterval / 10,
                     angle = angRUpperArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
                 shadowCtrls["ValveBiped.Bip01_R_Forearm"] = {
@@ -3329,10 +3420,10 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                     angle = angRForeArm,
                     maxspeed = 0,
                     maxspeeddamp = 0,
-                    maxangular = armaimang * 0.1,
-                    maxangulardamp = armaimangdamp,
-                    dampfactor = armaimdampfactor,
-                    delta = armaimdelta,
+                    maxangular = shadowCtrl_armaim.ang,
+                    maxangulardamp = shadowCtrl_armaim.angdamp,
+                    dampfactor = shadowCtrl_armaim.dampfactor,
+                    delta = shadowCtrl_armaim.delta * (isPly and 1 or 0.2),
                     addMass = handAimUseMass,
                 }
 
@@ -3342,12 +3433,12 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = 0.01,
                 pos = pos + right,
                 angle = ang,
-                maxspeed = handspd * (isPly and 1 or 0.5),
-                maxspeeddamp = handspddamp,
-                maxangular = handang,
-                maxangulardamp = handangdamp,
-                dampfactor = handdampfactor,
-                delta = handdelta,
+                maxspeed = shadowCtrl_hand.spd * (isPly and 1 or 0.5),
+                maxspeeddamp = shadowCtrl_hand.spddamp,
+                maxangular = shadowCtrl_hand.ang,
+                maxangulardamp = shadowCtrl_hand.angdamp,
+                dampfactor = shadowCtrl_hand.dampfactor,
+                delta = shadowCtrl_hand.delta,
                 addMass = handUseMass,
             }
 
@@ -3367,12 +3458,12 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = 0.15,
                 
                 angle = angFace,
-                maxspeed = headspd,
-                maxspeeddamp = headspddamp,
-                maxangular = headang,
-                maxangulardamp = headangdamp,
-                dampfactor = headdampfactor,
-                delta = headdelta,
+                maxspeed = shadowCtrl_head.spd,
+                maxspeeddamp = shadowCtrl_head.spddamp,
+                maxangular = shadowCtrl_head.ang,
+                maxangulardamp = shadowCtrl_head.angdamp,
+                dampfactor = shadowCtrl_head.dampfactor,
+                delta = shadowCtrl_head.delta,
                 addMass = headUseMass,
             }
             local mul = aimingWeapon and 1 or 0.01
@@ -3380,12 +3471,12 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
                 --secondstoarrive = 0.15,
                 
                 angle = angFaceTorso,
-                maxspeed = torsospd * mul,
-                maxspeeddamp = torsospddamp * mul,
-                maxangular = torsoang * mul,
-                maxangulardamp = torsoangdamp * mul,
-                dampfactor = torsodampfactor,
-                delta = torsodelta,
+                maxspeed = shadowCtrl_torso.spd * mul,
+                maxspeeddamp = shadowCtrl_torso.spddamp * mul,
+                maxangular = shadowCtrl_torso.ang * mul,
+                maxangulardamp = shadowCtrl_torso.angdamp * mul,
+                dampfactor = shadowCtrl_torso.dampfactor,
+                delta = shadowCtrl_torso.delta,
                 addMass = torsoUseMass,
             }
         end
@@ -3414,6 +3505,44 @@ function ENT:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
 
 end
 
+-- 傻逼兼容
+function ENT:DealWithAnims_NonHuman(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
+    if CLIENT or not self.Initialized then return end
+    local myBonez
+end
+
+function ENT:RePositionRagdoll(pos)
+    local own = self:GetOwner()
+    local rag = self:GetRagdoll()
+    if not IsValid(own) or not IsValid(rag) then return end
+
+    self:CancelGetUp()
+
+    local oldPos = rag:GetPhysicsObject():GetPos()
+    --print(oldPos)
+    --local ownWtl = ownOldPos - oldPos
+    for _, data in pairs(self.RagPObjs) do
+        local pObj = data.pObj
+        if not data.physBone or not IsValid(pObj) then continue end
+        local wtl = pObj:GetPos() - oldPos
+        --print(wtl)
+
+        local oldState = pObj:IsMotionEnabled()
+
+        local vel = pObj:GetVelocity()
+
+        pObj:EnableMotion(false)
+        pObj:SetPos(pos + wtl)
+        pObj:EnableMotion(oldState)
+
+        pObj:SetVelocityInstantaneous(vel)
+        --print("??")
+    end
+
+    --own:SetPos(pos + ownWtl, true)
+    --print(ownWtl)
+
+end
 
 -- 2026/7/5 这里被改为只处理真正和Tick有关的东西以试图优化
 function ENT:Tick()
@@ -3458,11 +3587,36 @@ function ENT:Tick()
     if not isPly then
         eyepos = eyepos - (own:GetInternalVariable("m_HackedGunPos") or vector_origin)
     end
-    own:SetPos(eyepos + (aea:Forward() * (isPly and 8 or 10)) * math.max(1, mdlScale), true)
+    local targetPos = eyepos + (aea:Forward() * (isPly and 8 or 10)) * math.max(1, mdlScale)
+    local ownPos, ragPos = own:GetPos(true), rag:GetPos()
 
-    local ragPos = rag:GetPos()
+    -- 这是他妈相对位置吗??? 这不是MoveParent吗???
+    -- 真正的玩家在世界的**绝对位置**
+    local trueOwnPos = (ownPos - ragPos)
+    local shouldResetPosition = ragPos:DistToSqr(ownPos) > 10000 -- Speed-Accuracy Traddoff
+    if self.NextTeleport < ct and shouldResetPosition and util.IsInWorld(trueOwnPos) then -- 因为没应用IsInWorld导致我白折腾2-3个小时(也就是我两个放学后的晚上)哈哈
+        --ownPos = rag:WorldToLocal(ownPos)
+        --own:SetPos(ownPos)
+        --print(ragPos:Distance(ownPos))
+        self:RePositionRagdoll(trueOwnPos + rag:GetVelocity() * tickInterval)
+        self.NextTeleport = ct + tickInterval
+        --self.LastTeleportPos = ragPos
+        
+        --print(self.LastTeleportPos, trueOwnPos, self.LastTeleportPos:Distance(trueOwnPos))
+        
+        --self:SetCachedVar("CanResetPosition", true, 1)
+        --print("?")
+    end
+
+    own:SetPos(targetPos, true)
+    
+    --local ragPos = rag:GetPos()
     local min, max = rag:GetCollisionBounds()
     own:SetCollisionBoundsWS(ragPos + min, ragPos + max)
+    --own:SetSurroundingBounds(min, max)
+    if isPly then
+        own:SetHull(vector_origin, vector_origin)
+    end
 
     --own:SetIdealActivity(ACT_RANGE_ATTACK1)
 
@@ -3794,6 +3948,7 @@ local surfSpdMulMaxSpd = getCV("surfing_speedmult_maxspeed")
 local surfSpdMin = getCV("surfing_minspeed")
 local surfSpdMax = getCV("surfing_maxspeed")
 local surfAnyDir = getCV("surfing_anydirection")
+local forceMul = getCV("rag_forcemul")
 
 -- 这是他妈的神迹!!!!!!!
 function ENT:PhysicsSimulate(_, dt)
@@ -3806,9 +3961,9 @@ function ENT:PhysicsSimulate(_, dt)
     local rag = self:GetRagdoll()
     local aea = self:GetAimEyeAngles()
 
-    local isPly = own:IsPlayer()
+    --local isPly = own:IsPlayer()
 
-    local caches = self.Caches
+    ---local caches = self.Caches
     local mdlScale = rag.Savee_AdvRagKnockdown_ModelScale
     
     local shadowCtrls = table.Copy(self.ShadowCtrlData)
@@ -3817,6 +3972,7 @@ function ENT:PhysicsSimulate(_, dt)
     local numpObjs = rag:GetPhysicsObjectCount()
     -- Breen.mdl
     local extrapObjs = numpObjs - 15
+    local cvForceMul = forceMul:GetFloat()
    
     -- 起身
     if self.GettingUp then
@@ -3867,10 +4023,10 @@ function ENT:PhysicsSimulate(_, dt)
                 --secondstoarrive = 0.01,
                 pos = pos,
                 angle = ang,
-                maxspeed = 45 * getupForceMul * transition,
-                maxspeeddamp = 145 * getupForceMul * (self.GettingUp_SyncingToOwner and 3 or 1),
-                maxangular = 350 * getupForceMul * transition,
-                maxangulardamp = 1350,
+                maxspeed = 45 * getupForceMul * transition * cvForceMul,
+                maxspeeddamp = 145 * getupForceMul * (self.GettingUp_SyncingToOwner and 3 or 1) * cvForceMul,
+                maxangular = 350 * getupForceMul * transition * cvForceMul,
+                maxangulardamp = 1350 * cvForceMul,
                 dampfactor = Lerp((anim:GetCycle() - 0.3) / 0.4, 0.2, 0.8),
                 delta = self.GettingUp_SyncingToOwner and 0.05 or 0.1,
                 noCorrection = true,
@@ -3906,11 +4062,14 @@ function ENT:PhysicsSimulate(_, dt)
             _, data.angle = LocalToWorld(vector_origin, data.angle, vector_origin, aea)
         end
 
-        data.secondstoarrive = tickInterval
+        if data.delta == "DT" then 
+            data.delta = deltamul > 1 and dt * deltamul or dt
+        end
+        data.secondstoarrive = dt
         local mass = pObj:GetMass()
 
         for _, k in ipairs(shadowDatas) do
-            data[k] = (data[k] or 0) * forceMul * (data.addMass and mass or 1)
+            data[k] = (data[k] or 0) * forceMul * (data.addMass and mass or 1) * cvForceMul
         end
         for _, k in ipairs(shadowDampDatas) do
             data[k] = (data[k] or 0) * forceMul * (data.addMass and mass or 1)
@@ -3990,9 +4149,11 @@ function ENT:Draw(fl)
     -- 默认情况下 1tick约合0.0033s 那你猜猜这段时间里游戏渲染了几帧?(1分) 人脑能否反应这些瞬间闪烁的东西?(5分)
 
     -- 很怪, 只有这样才能防止它在移除后继续绘制
-    shouldDrawRagdoll = true
-    rag:DrawModel(fl)
-    shouldDrawRagdoll = false
+    if IsValid(own) and not own:GetNoDraw() then
+        shouldDrawRagdoll = true
+        rag:DrawModel(fl)
+        shouldDrawRagdoll = false
+    end
 
     --print(own.RenderOverride)
     if not IsValid(own) or own.RenderOverride then return end
@@ -4045,6 +4206,8 @@ function ENT:Draw(fl)
             return
         end
 
+        if own:GetNoDraw() then return end
+
         --[[if own:GetMoveParent(true) ~= rag then
             --
         end]]
@@ -4082,7 +4245,7 @@ function ENT:CustomRagRenderOverride(fl)
 
     own:SetupBones()
 
-    if own:IsPlayer() then
+    if own:IsPlayer() and not getCV("luacode_preplayerdraw_disabled", "Bool") then
         hook.Run("PrePlayerDraw", own, fl)
     end
 
@@ -4135,7 +4298,9 @@ function ENT:CustomRagRenderOverride(fl)
         --stored[i] = self:GetBoneMatrix(i)
         own:CopyBoneMatrix(i, mtx)
         
-        if ragNoDrawBones[i] and ve == own and (shouldDrawVM or bName == "ValveBiped.Bip01_Head1") then
+        --if ragNoDrawBones[i] and ve == own and (shouldDrawVM or bName == "ValveBiped.Bip01_Head1") then
+        if (ragNoDrawBones[i] or bName == "ValveBiped.Bip01_Head1") and ve == own then
+            --print(1)
             mtx:Scale(Vector(huge, huge, huge))
         end
         self:SetBoneMatrix(i, mtx)
@@ -4143,7 +4308,7 @@ function ENT:CustomRagRenderOverride(fl)
     end
 
     self:DrawModel(fl)
-    if own:IsPlayer() then
+    if own:IsPlayer() and not getCV("luacode_postplayerdraw_disabled", "Bool") then
         hook.Run("PostPlayerDraw", own, fl)
         self:SetupBones()
     end
@@ -4173,6 +4338,7 @@ local function clampAng(ang, min, max)
 
 end
 
+local aimingSpdLerp = 0
 local deltaAng = Angle(75, 75, 0)
 function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
 
@@ -4212,7 +4378,31 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
 
     --ply:SetViewPunchAngles(LerpAngle(0.5, viewPunch, Angle()))
 
-    if (self:GetAimingWeapon() or ply:KeyDown(IN_ATTACK) or ply:KeyDown(IN_ATTACK2)) then
+    local aiming = self:GetAimingWeapon()
+
+    local wep = ply:GetActiveWeapon()
+    local noArm = true --noAimHTs[wepHT]
+    --local isMeleeHT
+    local wepHT
+
+    if IsValid(wep) then
+        if wep.CalcView then
+            local newPos, newAng, newFov = wep:CalcView(ply, eyepos, ang, fov)
+            pos = newPos or pos
+            ang = newAng or ang
+            fov = newFov or fov
+            --print(1)
+        end
+        --print(1)
+
+        wepHT = wep:GetHoldType()
+        noArm = noAimHTs[wepHT] or (wep:IsScripted() and wep.ViewModel == "") --, isMeleeHT = noAimHTs[wepHT], meleeHTs[wepHT]
+    end
+
+    local consc = self:GetConsciousness()
+    if consc < noArmVal then noArm = true end
+
+    if (aiming or (noArm and ply:KeyDown(IN_ATTACK)) or ply:KeyDown(IN_ATTACK2)) then
         --print("FUCK")
 
         local aea = self:GetAimEyeAngles()
@@ -4221,7 +4411,8 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
         -- 高效(?), 相比下面那坨玩意
         local _, wtl = WorldToLocal(vector_origin, aea, vector_origin, eyeang)
         _, ang = LocalToWorld(vector_origin, clampAng(wtl, -deltaAng, deltaAng), vector_origin, ang)
-    
+        
+        aiming = true
     end
 
     --ang = ang + viewPunch
@@ -4273,44 +4464,27 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
             ang[k] = math.Clamp(curV, min, max)
         end
     end]]
-    local consc = self:GetConsciousness()
-
-    local wep = ply:GetActiveWeapon()
-    local noArm = true --noAimHTs[wepHT]
-    --local isMeleeHT
-    local wepHT
-
-    if IsValid(wep) then
-        if wep.CalcView then
-            local newPos, newAng, newFov = wep:CalcView(ply, eyepos, ang, fov)
-            pos = newPos or pos
-            ang = newAng or ang
-            fov = newFov or fov
-            --print(1)
-        end
-        --print(1)
-
-        wepHT = wep:GetHoldType()
-        noArm = noAimHTs[wepHT] or (wep:IsScripted() and wep.ViewModel == "") --, isMeleeHT = noAimHTs[wepHT], meleeHTs[wepHT]
-    end
-
-    if consc < noArmVal then noArm = true end
     
     --print(ply:GetEyeTrace().HitPos, ply:EyeAngles(), tr.HitPos, ea)
 
+    -- EyeAng是即时的, 理论上不应该碰它
+    -- LastEyeAng是管缓动的, 是兼容性的(所以请考虑tickInterval * 65)
+    -- LastEyeAngle(LerpAngle Ver)和ZCity的沙盒武器Port冲突(导致99成缓动, 大概率是因为FrameTime被草翻了)
     self.EyeAng = ang
-    --self.LastEyeAng = ang --LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
-
+    self.LastEyeAng = aiming and LerpAngle(aimingSpdLerp, self.LastEyeAng or self:GetAimEyeAngles(), ang) or ang
+    aimingSpdLerp = aiming and math.Approach(aimingSpdLerp, 1, FrameTime()) or 0
+    
     shouldDrawVM = not notDrawingVM and not noArm and self:GetAimingWeapon()
     --ply:SetViewPunchAngles(Angle())
     --local vpa = ply:GetViewPunchAngles()
     --ply:SetViewPunchAngles(Angle())
     --print(vpa)
 
+    --print(viewPunch)
     --print("HYW")
     local view = {
         origin = pos,
-        angles = ang,
+        angles = self.LastEyeAng,
         fov = fov,
         drawviewer = not shouldDrawVM,
     }
@@ -4340,7 +4514,7 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
     --print(eyeang)
     --print(oldAng, ply:EyeAngles())
 
-    ang = self:GetAimEyeAngles()
+    --ang = self:GetAimEyeAngles()
     local _, hang = rag:GetBonePosition(rag:LookupBone("ValveBiped.Bip01_R_Hand"))
 
     _, hang = LocalToWorld(vector_origin, Angle(0, 0, 180), vector_origin, hang)
@@ -4358,10 +4532,10 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
 
     local lpos, lang = WorldToLocal(pos, ang, oldPos, oldAng)
 
-    local lea = self.LastEyeAng  or self:GetAimEyeAngles()
-    local aeyeang = Angle(lea.x, lea.y, lea.r)
+    local lea = self.LastEyeAng or self:GetAimEyeAngles()
+    local aeyeang = lea * 1
 
-    pos, ang = LocalToWorld(lpos, -lang, eyepos, aeyeang)
+    pos, ang = LocalToWorld(lpos, lang, eyepos, aeyeang)
     -- 又一个歪打正着
     --ang:RotateAroundAxis(ang:Right(), dang.p)
     --ang:RotateAroundAxis(ang:Up(), dang.y)
@@ -4375,15 +4549,18 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
     --ang = stuff:Angle()
 
     if IsValid(wep) then
-        local oldPos, oldAng = pos, ang
+        --local oldPos, oldAng = pos, ang
         if wep.CalcViewModelView then 
-            pos, ang = wep:CalcViewModelView(vm, pos, ang, pos, ang)
+            pos, ang = wep:CalcViewModelView(vm, pos, ang, oldPos, oldAng)
         elseif wep.GetViewModelPosition then 
+            --print("?")
             pos, ang = wep:GetViewModelPosition(pos, ang) 
         end
 
         pos, ang = pos or oldPos, ang or oldAng
     end
+    --local viewPunch = ply:GetViewPunchAngles()
+    --_, ang = LocalToWorld(vector_origin, viewPunch, vector_origin, ang)
     --local _, delta = WorldToLocal(vector_origin, angle_zero, eyepos, eyeang)
     --print(self:GetRArmDelta())
     local rArmDelta = self:GetRArmDelta()
@@ -4392,6 +4569,8 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
     return pos, LerpAngle(self.SmoothedRArmDelta, ang, hang)
 
 end
+
+local cv_fov = GetConVar("viewmodel_fov")
 
 local cachedHandModel = ""
 local cachedHandData = {}
@@ -4452,6 +4631,9 @@ function ENT:PreDrawPlayerHands(hands, vm, ply, wep)
         cachedHandModel = mdl
     end
 
+    -- targetFOV: 80-90
+    local curFOV = IsValid(wep) and wep.ViewModelFOV or cv_fov:GetInt()
+    local fovDelta = LerpVector(math.ease.InOutQuint(math.abs(curFOV - 90) / 25), vector_origin, ply:EyeAngles():Forward() * 10)
     for bone = 0, hands:GetBoneCount() - 1 do
         local name = hands:GetBoneName(bone)
 
@@ -4482,7 +4664,7 @@ function ENT:PreDrawPlayerHands(hands, vm, ply, wep)
         local pos, ang = mtx:GetTranslation(), mtx:GetAngles()
 
         hands:CopyBoneMatrix(bone, mtx)
-        mtx:SetTranslation(LerpVector(lArmDelta, mtx:GetTranslation(), pos))
+        mtx:SetTranslation(LerpVector(lArmDelta, mtx:GetTranslation(), pos + fovDelta))
         mtx:SetAngles(LerpAngle(lArmDelta, mtx:GetAngles(), ang))
 
         hands:SetBoneMatrix(bone, mtx)
