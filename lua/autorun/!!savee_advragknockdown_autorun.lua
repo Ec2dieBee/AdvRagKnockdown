@@ -2905,18 +2905,18 @@ else
 
             return calcview_last_stored + calcview_transtime >= ct and hook.Run("CalcView", ply, LerpVector(lerp, calcview_last_pos, pos), LerpAngle(lerp, calcview_last_ang, ang), fov, znear, zfar, true) or nil
         end
-        local ctrlresult = self:CalcView(ply, pos, ang, fov)
-        if not ctrlresult then return end
+        local result = self:CalcView(ply, pos, ang, fov)
+        if not result then return end
         
         handling = true
-        local result = hook.Run("CalcView", ply, ctrlresult.origin, ctrlresult.angles, fov, znear, zfar, true) or ctrlresult
+        local newresult = hook.Run("CalcView", ply, result.origin, result.angles, fov, znear, zfar, true)
         handling = false
 
         -- 应该能优化一下
-        if result and result ~= ctrlresult then
-            local newAng = result.angles
-            if newAng and not result.drawviewer then
-                local resAng = ctrlresult.angles
+        if newresult then
+            local newAng = newresult.angles
+            if newAng and not newresult.drawviewer then
+                local resAng = result.angles
                 local roll = resAng.r
                 newAng.r = roll
                 --print(newAng.r)
@@ -2926,8 +2926,11 @@ else
                 resAng:RotateAroundAxis(resAng:Right(), -delta.p)
                 resAng:RotateAroundAxis(resAng:Up(), delta.y)
 
-                result.angles = resAng
+                newresult.angles = resAng
             end
+            result = table.Merge(result, newresult, true)
+            --result.origin = newresult.origin
+            --result.fov = newresult.fov
         end
 
         if not result then return end
