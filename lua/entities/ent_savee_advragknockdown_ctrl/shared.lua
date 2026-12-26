@@ -33,7 +33,8 @@ local cvPrefix = "savee_advragknockdown_"
 local isSP = game.SinglePlayer()
 local hookTable = hook.GetTable()
 
-local vector_origin = Vector()
+local vector_origin, vector_up = Vector(), vector_up
+local angle_zero = Angle()
 
 local _
 local tickInterval = engine.TickInterval()
@@ -2677,6 +2678,11 @@ function ENT:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
             end
 
             rArmDeltaMax = math.min(dot, 1 - math.max(0, pobjPos:Distance(rhToLocalPos) - 10) / 5)
+        else
+            local ragLUArmPos, ragLUArmAng = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_UpperArm")
+            local animLUArmPos, animLUArmAng = fakePly:GetBonePosition(fakePly:LookupBone("ValveBiped.Bip01_L_Upperarm") or 0)
+            local wtlPos = WorldToLocal(animLHandPos, angle_zero, animLUArmPos, animLUArmAng)
+            lhToLocalPos = LocalToWorld(wtlPos, angle_zero, ragLUArmPos, ragLUArmAng)
         end
 
 
@@ -2684,6 +2690,7 @@ function ENT:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
 
         -- LArm
         pobjPos = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_Hand")
+        --print(math.max(0, pobjPos:Distance(lhToLocalPos) - 10) / 10)
         lArmDeltaMax = IsValid(self.LHand_Grabbing) and 0 or 1 - math.max(0, pobjPos:Distance(lhToLocalPos) - 10) / 10
         --print(1 - math.max(0, pobjPos:Distance(lhToLocalPos) - 15) / 10)
         rArmDeltaMax = Lerp(rArmDeltaMax + 0.15, 1, 0) -- 有人忘了基本数学, -9^2=81
@@ -3615,7 +3622,7 @@ function ENT:Tick()
     own:SetCollisionBoundsWS(ragPos + min, ragPos + max)
     --own:SetSurroundingBounds(min, max)
     if isPly then
-        own:SetHull(vector_origin, vector_origin)
+        own:SetHull(-vector_up, vector_up)
     end
 
     --own:SetIdealActivity(ACT_RANGE_ATTACK1)
@@ -4340,18 +4347,18 @@ end
 
 local aimingSpdLerp = 0
 local deltaAng = Angle(75, 75, 0)
-function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
+function ENT:CalcView(ply, pos, ang, fov)
 
     --do return end
     local own = self:GetOwner()
     if LocalPlayer():GetViewEntity() ~= own then shouldDrawVM = false return end
 
-    if notDrawingVM then
+    --[[if notDrawingVM then
         self.EyeAng = ang
         self.LastEyeAng = LerpAngle(math.min(1, FrameTime() * 65), self.LastEyeAng or self:GetAimEyeAngles(), ang)
         shouldDrawVM = false
         return
-    end
+    end]]
     --[[if not IsValid(self.CSEnt) then
         self.CSEnt = ClientsideModel("models/hunter/plates/plate.mdl")
     end]]
@@ -4365,7 +4372,7 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
 
     local eyepos = rag:GetAttachment(eyeatt).Pos
     local eyeang = rag:GetAttachment(eyeatt).Ang
-    local pos = eyepos + posOffset
+    pos = eyepos --+ posOffset
     ang.p = eyeang.p
     ang.y = eyeang.y
     ang.r = eyeang.r
@@ -4474,7 +4481,7 @@ function ENT:CalcView(ply, posOffset, ang, fov, notDrawingVM)
     self.LastEyeAng = aiming and LerpAngle(aimingSpdLerp, self.LastEyeAng or self:GetAimEyeAngles(), ang) or ang
     aimingSpdLerp = aiming and math.Approach(aimingSpdLerp, 1, FrameTime()) or 0
     
-    shouldDrawVM = not notDrawingVM and not noArm and self:GetAimingWeapon()
+    shouldDrawVM = not noArm and self:GetAimingWeapon()
     --ply:SetViewPunchAngles(Angle())
     --local vpa = ply:GetViewPunchAngles()
     --ply:SetViewPunchAngles(Angle())
@@ -4550,14 +4557,16 @@ function ENT:CalcViewModelView(wep, vm, oldPos, oldAng, pos, ang)
 
     if IsValid(wep) then
         --local oldPos, oldAng = pos, ang
+        if wep.GetViewModelPosition then 
+            local newpos, newang = wep:GetViewModelPosition(pos, ang)
+            pos, ang = newpos or pos, newang or ang
+        end
         if wep.CalcViewModelView then 
-            pos, ang = wep:CalcViewModelView(vm, pos, ang, oldPos, oldAng)
-        elseif wep.GetViewModelPosition then 
-            --print("?")
-            pos, ang = wep:GetViewModelPosition(pos, ang) 
+            local newpos, newang = wep:CalcViewModelView(vm, pos, ang, oldPos, oldAng)
+            pos, ang = newpos or pos, newang or ang
         end
 
-        pos, ang = pos or oldPos, ang or oldAng
+        --pos, ang = pos or oldPos, ang or oldAng
     end
     --local viewPunch = ply:GetViewPunchAngles()
     --_, ang = LocalToWorld(vector_origin, viewPunch, vector_origin, ang)

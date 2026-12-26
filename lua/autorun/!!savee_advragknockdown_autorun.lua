@@ -58,7 +58,6 @@ local tickInterval = engine.TickInterval()
 local handPosDelta = Vector(16, 0, -4)
 
 local handlingKnockdownedCmd = false
-local handlingKnockdownedCmd_InTPS = false
 
 SAVEE_ADVRAGKNOCKDOWN_LOWPRIOHOOKS = {}
 local lowpriohook = {}
@@ -2906,13 +2905,30 @@ else
 
             return calcview_last_stored + calcview_transtime >= ct and hook.Run("CalcView", ply, LerpVector(lerp, calcview_last_pos, pos), LerpAngle(lerp, calcview_last_ang, ang), fov, znear, zfar, true) or nil
         end
+        local ctrlresult = self:CalcView(ply, pos, ang, fov)
+        if not ctrlresult then return end
+        
         handling = true
-        local newResult = hook.Run("CalcView", ply, pos, ang, fov, znear, zfar, true)
+        local result = hook.Run("CalcView", ply, ctrlresult.origin, ctrlresult.angles, fov, znear, zfar, true) or ctrlresult
         handling = false
 
-        local drawPly = newResult.drawviewer
-        local result = self:CalcView(ply, (newResult.origin or pos) - pos, newResult.angles or ang, fov, drawPly) or newResult -- 给fov删了, 因为和Darken217's SciFi Weapons冲突
-        handlingKnockdownedCmd_InTPS = drawPly
+        -- 应该能优化一下
+        if result and result ~= ctrlresult then
+            local newAng = result.angles
+            if newAng and not result.drawviewer then
+                local resAng = ctrlresult.angles
+                local roll = resAng.r
+                newAng.r = roll
+                --print(newAng.r)
+                local delta = newAng - resAng
+
+                resAng:RotateAroundAxis(resAng:Forward(), delta.r)
+                resAng:RotateAroundAxis(resAng:Right(), -delta.p)
+                resAng:RotateAroundAxis(resAng:Up(), delta.y)
+
+                result.angles = resAng
+            end
+        end
 
         if not result then return end
 
@@ -2933,6 +2949,7 @@ else
         end]]
 
         --result.znear = math.min(result.znear, 1)
+        --result.angles = angle_zero
         return result
 
     end)
