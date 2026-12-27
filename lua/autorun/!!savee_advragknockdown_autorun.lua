@@ -423,28 +423,28 @@ cvars.AddChangeCallback(cvPrefix .. "performance_luacode_tracelevel", function()
 end)
 local function debugTrace()
 
-	local level = 1
+    local level = 1
 
-	local str = ""
+    local str = ""
 
-	while level <= traceLvl do
+    while level <= traceLvl do
 
-		local info = debug.getinfo( level, "Sln" )
-		if ( !info ) then break end
+        local info = debug.getinfo( level, "Sln" )
+        if ( !info ) then break end
 
-		if ( info.what ) == "C" then
+        if ( info.what ) == "C" then
 
-			str = str .. string.format( "\t%i: C function\t\"%s\"\n", level, info.name )
+            str = str .. string.format( "\t%i: C function\t\"%s\"\n", level, info.name )
 
-		else
+        else
 
-			str = str .. string.format( "\t%i: Line %d\t\"%s\"\t\t%s\n", level, info.currentline, info.name, info.short_src )
+            str = str .. string.format( "\t%i: Line %d\t\"%s\"\t\t%s\n", level, info.currentline, info.name, info.short_src )
 
-		end
+        end
 
-		level = level + 1
+        level = level + 1
 
-	end
+    end
 
     return str
 
@@ -1494,6 +1494,76 @@ if SERVER then
     --util.AddNetworkString("Savee_AdvRagKnockdown_UpdateRagLimbs")
     util.AddNetworkString("Savee_AdvRagKnockdown_OperationMsg")
 
+    -- https://wiki.facepunch.com/gmod/ENTITY:TriggerOutput
+    local function setupMapLua()
+        local lua = ents.Create("lua_run")
+        lua:SetName("arkd_teletrigger")
+        lua:Spawn()
+        lua:SetKeyValue("Code", [[
+            local ent, tele = ACTIVATOR, CALLER
+            local ctrl = Savee_AdvRagKnockdown_GetController(ent)
+            --print(IsValid(ctrl), ctrl.LastTriggeredTeleporter)
+            if not IsValid(ctrl) or ctrl.LastTriggeredTeleporter == tele then return end
+
+            /*local tbl = {
+                64,
+                8,
+                1024,
+            }
+            for i = 1, 3 do
+                if tele:HasSpawnFlags(tbl[i]) then 
+                    --print(ent)
+                    if ent:IsRagdoll() then 
+                        --print("YES")
+                        ctrl:CorrectRagdollLimbPosition()
+                    end
+                    return 
+                end
+            end*/
+
+            local rag = ctrl:GetRagdoll()
+            local truePos = ent:GetPos(true) - rag:GetPos()
+            ctrl:RePositionRagdoll(truePos)
+            ctrl.LastTriggeredTeleporter = tele
+            --print("STILLHERE")
+        ]])
+
+        local bestFilterEver = ents.Create("filter_savee_arkd")
+        bestFilterEver:SetName("Savee_ARKD_Filter")
+        bestFilterEver:Spawn()
+
+        local namesWeFucked = {}
+        for _, v in ipairs(ents.FindByClass("trigger_teleport")) do
+            v:Fire("AddOutput", "OnStartTouch arkd_teletrigger:RunCode:0:-1")
+
+            local filterName = v:GetInternalVariable("filtername")
+            if namesWeFucked[filterName] then continue end
+            if #filterName == 0 then
+                v:SetSaveValue("m_hFilter", bestFilterEver)
+                continue 
+            end
+
+            local newFilterName = "Savee_ARKD_ModifiedFilter_" .. filterName
+            namesWeFucked[filterName] = true
+
+            local filter = ents.FindByName(filterName)[1]
+            filter:SetName(newFilterName)
+        
+            local multism = ents.Create("filter_multi")
+            multism:SetName(filterName)
+            multism:SetKeyValue("FilterType", 0)
+            multism:SetKeyValue("Filter01", newFilterName)
+            multism:SetKeyValue("Filter02", "Savee_ARKD_Filter")
+            multism:Spawn()
+
+            v:SetSaveValue("m_hFilter", multism)
+            --print("OVO")
+        end
+    end
+
+    hook.Add("InitPostEntity", "Savee_AdvRagKnockdown_FuckWithTeleporters", setupMapLua)
+    hook.Add("PostCleanupMap", "Savee_AdvRagKnockdown_FuckWithTeleporters", setupMapLua)
+
     --[[---@param ctrl Entity
     ---@param rag Entity
     ---@param di CTakeDamageInfo
@@ -1948,7 +2018,15 @@ if SERVER then
         --local const = constraint.AdvBallsocket(rag, rag, lArm, lHand, wtlLH, nil, 0, 0, minAng.p, minAng.y, minAng.r, maxAng.p, maxAng.y, maxAng.r, fric, fric, fric, 0, 1)
         --local _, correctedAng = LocalToWorld(vector_origin, Angle(0, 0, -90), vector_origin, lArmP:GetAngles())
         --lHandP:SetAngles(correctedAng)
+        --[[ctrl.Constraint_ProperLocalPos[#ctrl.Constraint_ProperLocalPos + 1] = {
+            lHandP,
+            lArmP,
+            wtlLH,
+            bchild
+        }]]
         local const = constraint.AdvBallsocket(rag, rag, lArm, lHand, wtlLH, nil, 0, 0, minAng.p, minAng.y, minAng.r, maxAng.p, maxAng.y, maxAng.r, fric, fric, fric, 0, 1)
+        --const:SetPos(lHandP:GetPos())
+        --const:FollowBone(rag, lArm)
         doConstStuffs(ctrl, const, rag)
         const = constraint.NoCollide(rag, rag, lHand, lArm, true)
         doConstStuffs(ctrl, const, rag)
@@ -2013,11 +2091,12 @@ if SERVER then
         ent:DrawShadow(false)
         ent:Spawn()
 
+        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_Head1", "ValveBiped.Bip01_Spine2", -Angle(15, 60, 50), Angle(15, 40, 50), 0, ent)
+        
         local angMax = Angle(75, 80, 80)
         replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Hand", "ValveBiped.Bip01_L_Forearm", -angMax, angMax, 0, ent)
         replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Hand", "ValveBiped.Bip01_R_Forearm", -angMax, angMax, 0, ent)
     
-        replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_Head1", "ValveBiped.Bip01_Spine2", -Angle(15, 60, 50), Angle(15, 40, 50), 0, ent)
 
         --angMax = Angle(80, 80, 80)
         --Savee_AdvRagKnockdown_ReplaceRagConstraint(ctrl, rag, pObjs, "ValveBiped.Bip01_L_UpperArm", "ValveBiped.Bip01_Spine2", -angMax, angMax, 0)
@@ -2928,6 +3007,7 @@ else
 
                 newresult.angles = resAng
             end
+            newresult.drawviewer = newresult.drawviewer or result.drawviewer
             result = table.Merge(result, newresult, true)
             --result.origin = newresult.origin
             --result.fov = newresult.fov
@@ -3198,6 +3278,10 @@ Savee_AdvRagKnockdown_GetLocalizedVelocity = getLocalizedVelocity
 if debugging:GetBool() and isSP then
     Entity(1):ConCommand("lua_refresh_file autorun/zsavee_advragknockdown_lowpriorityhooks.lua")
 end
+
+--[[hook.Add("base_player_teleported", "SAveeTest", function()
+    print(111)
+end)]]
 
 --[[local f = file.Open("models/savee/ocs/savee39672/nellie.phy", "r", "GAME")
 f:Write("FUCKYOU")

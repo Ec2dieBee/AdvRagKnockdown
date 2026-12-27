@@ -726,6 +726,9 @@ ENT.Caches = {
 
 ENT.OwnerModifiedEnts = {}
 
+-- CorrectRagdollLimbPosition用
+ENT.RagTeleHinge = nil
+
 ENT.RagPObjs = {}
 ENT.RagLastModel = ""
 
@@ -3518,6 +3521,33 @@ function ENT:DealWithAnims_NonHuman(isPly, aimingWeapon, noArm, wepHT, isMeleeHT
     local myBonez
 end
 
+function ENT:CorrectRagdollLimbPosition()
+    local hinge = self.RagTeleHinge
+    if not hinge then return end
+    local rag = self:GetRagdoll()
+    local child, base, wtl = hinge[1], hinge[2], hinge[3]
+
+    local oldPos = child:GetPos()
+    local pos = LocalToWorld(wtl, angle_zero, base:GetPos(), base:GetAngles())
+
+    child:SetPos(pos)
+    for i = 1, rag:GetPhysicsObjectCount() - 1 do
+        local pObj = rag:GetPhysicsObjectNum(i)
+        if pObj == child then continue end
+
+        local delta = pObj:GetPos() - oldPos
+        pObj:SetPos(pos + delta)
+    end
+
+    rag:SetSaveValue("m_vecOrigin", pos)
+    --[[for _, data in ipairs(self.Constraint_ProperLocalPos) do
+        local child, parent, wtl = data[1], data[2], data[3]
+        local pos = LocalToWorld(wtl, angle_zero, parent:GetPos(), parent:GetAngles())
+        child:SetPos(pos)
+        print(data[4])
+        print(parent:GetPos():Distance(rag:GetPos()))
+    end]]
+end
 function ENT:RePositionRagdoll(pos)
     local own = self:GetOwner()
     local rag = self:GetRagdoll()
@@ -3526,7 +3556,8 @@ function ENT:RePositionRagdoll(pos)
     self:CancelGetUp()
 
     local oldPos = rag:GetPhysicsObject():GetPos()
-    --print(oldPos)
+    --print("TRIGGERED!")
+    --print(oldPos, self.LastTeleportDestination, pos)
     --local ownWtl = ownOldPos - oldPos
     for _, data in pairs(self.RagPObjs) do
         local pObj = data.pObj
@@ -3543,7 +3574,6 @@ function ENT:RePositionRagdoll(pos)
         pObj:EnableMotion(oldState)
 
         pObj:SetVelocityInstantaneous(vel)
-        --print("??")
     end
 
     --own:SetPos(pos + ownWtl, true)
@@ -3595,29 +3625,11 @@ function ENT:Tick()
         eyepos = eyepos - (own:GetInternalVariable("m_HackedGunPos") or vector_origin)
     end
     local targetPos = eyepos + (aea:Forward() * (isPly and 8 or 10)) * math.max(1, mdlScale)
-    local ownPos, ragPos = own:GetPos(true), rag:GetPos()
-
-    -- 这是他妈相对位置吗??? 这不是MoveParent吗???
-    -- 真正的玩家在世界的**绝对位置**
-    local trueOwnPos = (ownPos - ragPos)
-    local shouldResetPosition = ragPos:DistToSqr(ownPos) > 10000 -- Speed-Accuracy Traddoff
-    if self.NextTeleport < ct and shouldResetPosition and util.IsInWorld(trueOwnPos) then -- 因为没应用IsInWorld导致我白折腾2-3个小时(也就是我两个放学后的晚上)哈哈
-        --ownPos = rag:WorldToLocal(ownPos)
-        --own:SetPos(ownPos)
-        --print(ragPos:Distance(ownPos))
-        self:RePositionRagdoll(trueOwnPos + rag:GetVelocity() * tickInterval)
-        self.NextTeleport = ct + tickInterval
-        --self.LastTeleportPos = ragPos
-        
-        --print(self.LastTeleportPos, trueOwnPos, self.LastTeleportPos:Distance(trueOwnPos))
-        
-        --self:SetCachedVar("CanResetPosition", true, 1)
-        --print("?")
-    end
 
     own:SetPos(targetPos, true)
+    --own:SetSaveValue("m_vecOrigin", vector_origin)
     
-    --local ragPos = rag:GetPos()
+    local ragPos = rag:GetPos()
     local min, max = rag:GetCollisionBounds()
     own:SetCollisionBoundsWS(ragPos + min, ragPos + max)
     --own:SetSurroundingBounds(min, max)
