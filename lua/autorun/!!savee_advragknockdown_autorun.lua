@@ -141,6 +141,7 @@ local cv_kd_dropweapon_ply_disableweaponpicking = CreateConVar(cvPrefix .. "drop
 local cv_kd_knockdown_plyinveh = CreateConVar(cvPrefix .. "knockdown_playerinvehicle", 1, cvTags, "是否击倒在载具内的玩家(如果玩家在车里则试图让他们离开载具, 如果他们能)", 0, 1)
 
 local cv_kd_rag_modifyleg = CreateConVar(cvPrefix .. "rag_modifyleg", 1, cvTags, "给滑铲准备的, 允许修改腿部约束以执行更加特殊的动作", 0, 1)
+local cv_kd_rag_ropism = CreateConVar(cvPrefix .. "rag_ropism", 0, cvTags, "让绳子神教入侵你的游戏: 大幅增加崩溃几率, 但减小手部位移", 0, 1)
 
 local cv_kd_knockdown_defaultbehaviour = CreateConVar(cvPrefix .. "knockdown_defaultbehaviour", 1, cvTags, "启用默认的击倒检测, 如果你有什么东西对击倒检测做了彻底改变可以关掉", 0, 1)
 local cv_kd_knockdown_chance = CreateConVar(cvPrefix .. "knockdown_chance", 1, cvTags, "条件满足时击倒实体的几率, 此项无视hook结果", 0, 1)
@@ -2043,8 +2044,10 @@ if SERVER then
         doConstStuffs(ctrl, const, rag)
 
         -- 绳子神教!!!!!!!!!!! --叛徒, btw绳子救不了VPhysics
-        local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0.1, 0.1, 0, 0, "", true)
-        doConstStuffs(ctrl, const2, rag)
+        if cv_kd_rag_ropism:GetBool() then
+            local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0.1, 1, 0, 0, "")
+            doConstStuffs(ctrl, const2, rag)
+        end
 
         lArmP:SetPos(oldArmPos)
         lArmP:SetAngles(oldArmAng)
