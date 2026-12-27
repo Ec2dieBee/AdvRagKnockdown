@@ -186,6 +186,9 @@ CreateConVar(cvPrefix .. "surfing_speedmult_maxspeed", 0.35, cvTags, "在达到�
 CreateConVar(cvPrefix .. "surfing_minspeed", 75, cvTags, "布娃娃总体速度需大于该值才能滑行", 0)
 CreateConVar(cvPrefix .. "surfing_maxspeed", 400, cvTags, "达到最大速度时的速度乘数, 可以拿来做更好的滑行, 设置为低于minspeed的值可以停掉", 0)
 
+
+CreateConVar(cvPrefix .. "ply_usehook_createentityragdoll", 0, cvTags, "在玩家被击倒时调用CreateEntityRagdoll", 0, 1)
+CreateConVar(cvPrefix .. "playdead_ply_usehook_createentityragdoll", 1, cvTags, "在玩家假死时调用CreateEntityRagdoll", 0, 1)
 CreateConVar(cvPrefix .. "npc_usehook_createentityragdoll", 0, cvTags, "在NPC被击倒时调用CreateEntityRagdoll", 0, 1)
 CreateConVar(cvPrefix .. "playdead_npc_usehook_createentityragdoll", 1, cvTags, "在NPC假死时调用CreateEntityRagdoll", 0, 1)
 CreateConVar(cvPrefix .. "playdead_npc_allydist", 500, cvTags, "假死NPC寻找\"友军\"的距离", 0)
@@ -1706,7 +1709,7 @@ if SERVER then
         [MOVETYPE_WALK] = true,
     }
 
-    function doKnockdown(ply, vec, bone, playdead)
+    function doKnockdown(ply, vec, bone, playdead, manual)
         if not cv_kd_enabled:GetBool() then return end
         if not entTypeCheck(ply) then return end
 
@@ -1747,6 +1750,7 @@ if SERVER then
                 doPlayDead(ply, ctrl, vec)
                 ctrl.LastStand = true
             end
+            ctrl.ManualKnockdown = manual
             ctrl:Spawn()
             -- 防误触
             ctrl.NextGetUp = CurTime() + 0.5
@@ -1935,7 +1939,7 @@ if SERVER then
         --do return end
         local isPly = ent:IsPlayer()
         local playdead = canPlayDead(ent, di)
-        local ctrl = doKnockdown(ent, di, nil, playdead)
+        local ctrl = doKnockdown(ent, di, nil, playdead, nowepdrop)
         if not nowepdrop and IsValid(ctrl) then
             local rng = math.Rand(0.01, 1)
             if (playdead and 
@@ -2038,9 +2042,9 @@ if SERVER then
         const = constraint.NoCollide(rag, rag, lHand, lArm, true)
         doConstStuffs(ctrl, const, rag)
 
-        -- 叛徒, btw绳子救不了VPhysics
-        --local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0, 0, 0, 0, "", 1)
-        --doConstStuffs(ctrl, const2, rag)
+        -- 绳子神教!!!!!!!!!!! --叛徒, btw绳子救不了VPhysics
+        local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0.1, 0.1, 0, 0, "", true)
+        doConstStuffs(ctrl, const2, rag)
 
         lArmP:SetPos(oldArmPos)
         lArmP:SetAngles(oldArmAng)
@@ -2115,8 +2119,8 @@ if SERVER then
             return 
         end
 
-        angMax = Angle(75, 60, 60)
-        local angMin = Angle(-40, -60, -100)
+        angMax = Angle(75, 30, 30)
+        local angMin = Angle(-20, -90, -30)
         replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_L_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0, ent)
         replaceConst(ctrl, rag, pObjs, "ValveBiped.Bip01_R_Thigh", "ValveBiped.Bip01_Pelvis", angMin, angMax, 0, ent)
             

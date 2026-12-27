@@ -1040,6 +1040,7 @@ end
 local wlCERHooks = {
     "DMS_Init",
     "Euph_NpcDeath",
+    "RD_NPC_Death",
 }
 
 function ENT:Initialize()
@@ -1221,9 +1222,12 @@ function ENT:CreateAndAttachToRagdoll(own)
 
         --if not IsValid(rag:GetPhysicsObject()) then rag:Remove() self:Remove() return end
 
-        if own:IsNPC() and 
+        if not self.ManualKnockdown and ((own:IsNPC() and 
         (getCV("npc_usehook_createentityragdoll", "Bool") 
-        or self.PlayingDead and getCV("npc_usehook_createentityragdoll", "Bool")) 
+        or self.PlayingDead and getCV("npc_usehook_createentityragdoll", "Bool"))) or 
+        (own:IsPlayer() and 
+        (getCV("ply_usehook_createentityragdoll", "Bool") 
+        or self.PlayingDead and getCV("ply_usehook_createentityragdoll", "Bool"))))
         then
             local hooks = hookTable.CreateEntityRagdoll
             for _, id in ipairs(wlCERHooks) do
@@ -1682,7 +1686,7 @@ function ENT:TryGetUp(animTbl, forced)
     local hull = (own:OBBMaxs() - own:OBBMins()) / 2
     hull.z = 1
 
-    local heightTr = util.TraceLine({start = pos + Vector(0, 0, 5), endpos = pos - Vector(0, 0, 64 * mdlScale), filter = {self, own, rag}, mask = MASK_ALL})
+    local heightTr = util.TraceLine({start = pos - Vector(0, 0, 5), endpos = pos - Vector(0, 0, 64 * mdlScale), filter = {self, own, rag}, mask = MASK_ALL})
     local heightLerp = ((pos2.z + pos.z) / 2 - heightTr.HitPos.z) / (24 * mdlScale) - 0.1
     --print(heightLerp)
     
@@ -1737,7 +1741,7 @@ function ENT:ShouldGetUp()
         local bp2 = rag:GetBonePosition(0)
         local dist = bp1:Distance(bp2)
 
-        if dist > 25 and rag:WaterLevel() < 1 then return false end
+        if dist > 32 * math.max(1, rag.Savee_AdvRagKnockdown_ModelScale) and rag:WaterLevel() < 1 then return false end
     else
         local pos = rag:GetBonePosition(0)
         local tr = util.TraceLine({start = pos + Vector(0, 0, 5), endpos = pos - Vector(0, 0, 64 * rag.Savee_AdvRagKnockdown_ModelScale), filter = {self, own}, mask = MASK_ALL})
@@ -2371,7 +2375,7 @@ function ENT:Think()
             if in_duck then selectedACT = selectedACT + 3 end
 
             local dist = rag:GetPos():Distance(anim:GetBonePosition(0))
-            if dist > 32 then self:CancelGetUp() return end
+            if dist > 48 * math.max(1, mdlScale) then self:CancelGetUp() return end
 
             self:SetParent(nil)
             self:SetPos(tr.HitPos + Vector(0, 0, 0.2))
@@ -3561,9 +3565,7 @@ function ENT:DealWithAnims_NonHuman(isPly, aimingWeapon, noArm, wepHT, isMeleeHT
         local _, ang = getBoneMatrixPosAng(fakePly, name)
         _, ang = WorldToLocal(vector_origin, ang, vector_origin, aea)
         if boneID == spine then
-            ang = Angle(0, 0, 0)
-            --ang:RotateAroundAxis(ang:Up(), 90)
-            --ang:RotateAroundAxis(ang:Right(), 0)
+            ang = Angle(-90, -90, 0)
         end
         shadowCtrls[name] = {
             pos = vector_origin,
@@ -3679,13 +3681,17 @@ function ENT:Tick()
     local eyeatt = rag:LookupAttachment("eyes")
     local eyepos = own:EyePos()
     local eyeang = own:EyeAngles()
-    if eyeatt ~= 0 then
-        eyepos = rag:GetAttachment(eyeatt).Pos
-        eyeang = rag:GetAttachment(eyeatt).Ang        
-    end
+    if not self.NotHuman then
+        if eyeatt ~= 0 then
+            eyepos = rag:GetAttachment(eyeatt).Pos
+            eyeang = rag:GetAttachment(eyeatt).Ang        
+        end
 
-    if not isPly then
-        eyepos = eyepos - (own:GetInternalVariable("m_HackedGunPos") or vector_origin)
+        if not isPly then
+            eyepos = eyepos - (own:GetInternalVariable("m_HackedGunPos") or vector_origin)
+        end
+    else
+        eyepos = rag:GetPos()
     end
     local targetPos = eyepos + (aea:Forward() * (isPly and 8 or 10)) * math.max(1, mdlScale)
 
