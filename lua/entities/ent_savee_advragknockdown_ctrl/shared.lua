@@ -1652,6 +1652,10 @@ function ENT:TryGetUp(animTbl, forced)
     local mdlScale = rag.Savee_AdvRagKnockdown_ModelScale
 
     local pos = rag:GetBonePosition(0)
+    if self.NotHuman then
+        
+    end
+
     local pos2 = rag:GetBonePosition(spine2)
 
     local pos3, pos4 = getBoneMatrixPosAng(rag, "ValveBiped.Bip01_L_Calf"), getBoneMatrixPosAng(rag, "ValveBiped.Bip01_R_Calf") --rag:GetBonePosition(rag:LookupBone("ValveBiped.Bip01_L_Calf") or 0)
@@ -2327,7 +2331,9 @@ function ENT:Think()
             local pos = tr.HitPos + Vector(0, 0, 0.01)
             
             if isPly then
+                own:ResetHull()
                 mins, maxs = own:GetHull()
+                --print(maxs)
     
                 if self.GettingUp_Crouch then
                     --local duckMins, duckMaxs = own:GetHullDuck()
