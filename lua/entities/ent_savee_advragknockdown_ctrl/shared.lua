@@ -874,7 +874,7 @@ end
 
 -- SVOnly
 ---@param rag Entity
-local function modifyRagdoll(rag, pObjs, ownVel)
+local function modifyRagdoll(rag, pObjs, ownVel, notHuman)
     
     --print("ICALL")
     
@@ -897,7 +897,7 @@ local function modifyRagdoll(rag, pObjs, ownVel)
         pObj:AddGameFlag(FVPHYSICS_NO_IMPACT_DMG)
     end
 
-    Savee_AdvRagKnockdown_ReplaceRagConstraints(rag, pObjs)
+    if not notHuman then Savee_AdvRagKnockdown_ReplaceRagConstraints(rag, pObjs) end
     
     for i, data in pairs(pObjs) do
         local pObj = data.pObj
@@ -913,7 +913,7 @@ local function modifyRagdoll(rag, pObjs, ownVel)
         ctrl.PreventPhysAttackTill = CurTime() + (objCount - 14) / 2
     end
 
-    if not getCV("rag_minmasslimit", "Bool") then return end
+    if not getCV("rag_minmasslimit", "Bool") or notHuman then return end
 
 
     --for bone, data in pairs(pObjs) do
@@ -1097,7 +1097,7 @@ function ENT:Initialize()
 
         return
     end
-
+    
     local ct = CurTime()
     
     self:SetStamina(100)
@@ -1110,22 +1110,23 @@ function ENT:Initialize()
     self:DrawShadow(false)
     self:AddEffects(EF_NOSHADOW)
     self:AddEffects(EF_NORECEIVESHADOW)
-
+    
     self:PhysicsInitBox(vector_origin, vector_origin)
     self:SetSolid(SOLID_NONE)
     
     self:SetPlaybackRate(1)
     self:SetCycle(own:GetCycle())
-
+    
     self:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
-
+    
     self:SetRArmDelta(0)
     self:SetLArmDelta(0)
     
     if own:IsNPC() then
         self:SetCachedVar("NPC_MoveGoal", own:GetCurWaypointPos(), 3)
     end
-
+    
+    self.NotHuman = not own:LookupBone("ValveBiped.Bip01_Pelvis") or not own:LookupBone("ValveBiped.Bip01_Spine2")
     local rag = self:CreateAndAttachToRagdoll(own)
     --own:SetNoDraw()
 
@@ -1237,7 +1238,10 @@ function ENT:CreateAndAttachToRagdoll(own)
     end
     
     -- 不要去掉这个, 可以治疗染(布)色(娃)体(娃)易位现象
-    if own:IsNPC() then constraint.NoCollide(own, rag, 0, 0, false).CreatedByARKD = true end
+    if own:IsNPC() then 
+        local const = constraint.NoCollide(own, rag, 0, 0, false)
+        if const then const.CreatedByARKD = true end
+    end
 
     rag.Savee_AdvRagKnockdown_Controller = self
     rag:AddEFlags(EFL_DONTBLOCKLOS)
@@ -1270,11 +1274,15 @@ function ENT:CreateAndAttachToRagdoll(own)
         --pObj:SetAngles(ang)
 
         local name = rag:GetBoneName(i)
+        if self.NotHuman and not self.NotHuman_SpineBone and string.find(string.lower(name), "spine") then
+            self.NotHuman_SpineBone = i
+        end
         --pIDToName[pID] = name
         --print(i, name, pID, pObj)
 
         pObjs[name] = {
             id = pID,
+            boneID = i,
             pObj = pObj,
             physBone = true,
         }
@@ -1288,7 +1296,7 @@ function ENT:CreateAndAttachToRagdoll(own)
     for i = 0, rag:GetBoneCount() - 1 do
         
         local name = rag:GetBoneName(i)
-        
+
         if pObjs[name] then continue end
 
         local pID = rag:TranslateBoneToPhysBone(i)
@@ -1301,6 +1309,7 @@ function ENT:CreateAndAttachToRagdoll(own)
         ---@type PhysObj
         pObjs[name] = {
             id = pID,
+            boneID = i,
             pObj = pObj,
             physBone = false,
         }
@@ -1335,7 +1344,7 @@ function ENT:CreateAndAttachToRagdoll(own)
         local mul = math.ease.InQuart((1 - dot) / 2 + 0.1)
         spd = spd:Length()
 
-        local official = boneMassList[rag:GetBoneName(pObj:GetIndex())]
+        local official = self.NotHuman or boneMassList[rag:GetBoneName(pObj:GetIndex())]
 
         --print(spd * mul, mul)
 
@@ -1447,7 +1456,7 @@ function ENT:CreateAndAttachToRagdoll(own)
         --do print("KO2!") self:Remove() rag:Remove() return end
         -- [ARC9] Modern Warfare 2019 飞刀支持
         -- 最大化减小propotion(拼写.jpg)导致的胳膊飞天问题
-        modifyRagdoll(rag, pObjs, ownVel)
+        modifyRagdoll(rag, pObjs, ownVel, self.NotHuman)
 
         --local oldIdealYaw = own:GetAngles().y  
 
@@ -3520,7 +3529,59 @@ end
 -- 傻逼兼容
 function ENT:DealWithAnims_NonHuman(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
     if CLIENT or not self.Initialized then return end
-    local myBonez
+    local ct = CurTime()
+
+    --self:SetAimEyeAngles(Angle())
+    local fakePly = self.FakePlyModel
+    if not IsValid(fakePly) then return end
+
+    ---@type Entity
+    local own = self:GetOwner()
+    ---@type Entity
+    local rag = self:GetRagdoll()
+
+    local aea = self:GetAimEyeAngles()
+
+    local wep = own:GetActiveWeapon()
+    local in_duck = self:HasKeyInput(IN_DUCK)
+
+    local pObjs = self.RagPObjs
+    local shadowCtrls = {}
+
+    rag:GetPhysicsObject():Wake()
+    if self:RunStatus("DoAnimationSystem", pObjs, shadowCtrls) then return end
+
+    --local smallGuy = rag:GetBoneCount() < 20
+    for name, data in pairs(pObjs) do
+        --print(name)
+        local spine = self.NotHuman_SpineBone
+        local boneID = data.boneID
+        if spine and not boneHasParent(rag, boneID, self.NotHuman_SpineBone) then continue end
+
+        local _, ang = getBoneMatrixPosAng(fakePly, name)
+        _, ang = WorldToLocal(vector_origin, ang, vector_origin, aea)
+        if boneID == spine then
+            ang = Angle(0, 0, 0)
+            --ang:RotateAroundAxis(ang:Up(), 90)
+            --ang:RotateAroundAxis(ang:Right(), 0)
+        end
+        shadowCtrls[name] = {
+            pos = vector_origin,
+            angle = ang,
+            maxspeed = 0,
+            maxspeeddamp = 0,
+            maxangular = 120,
+            maxangulardamp = 120,
+            dampfactor = 0.8,
+            delta = 0.1,
+            --noCorrection = true,
+        }
+        --print(name)
+    end
+
+    self:RunStatus("OnAnimationCaculated", pObjs, shadowCtrls)
+
+    self.ShadowCtrlData = shadowCtrls
 end
 
 function ENT:CorrectRagdollLimbPosition()
@@ -3682,10 +3743,12 @@ function ENT:Tick()
     -- 因为太几把占性能了所以挪走了
     -- 貌似能在踹翻30个联合军的情况下省下~30fps
     if self.NextCalcAnim <= ct then
-        self:DealWithAnims(isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
+        self[self.NotHuman and "DealWithAnims_NonHuman" or "DealWithAnims"](self, isPly, aimingWeapon, noArm, wepHT, isMeleeHT)
 
         self.NextCalcAnim = ct + (isPly and 0.1 or 0.3)
     end
+
+    if self.NotHuman then return end
 
     self:CalcArmDeltas(isPly, wepHT, isMeleeHT, eyepos)
 

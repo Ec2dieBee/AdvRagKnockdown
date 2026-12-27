@@ -763,7 +763,7 @@ funchooks.Add("NPC.GetShootPos", "Savee_AdvRagKnockdown_Sync", function(ply, ...
     --do return __undetoured(ply, ...) end
 
     local ctrl = getController(ply)
-    if not IsValid(ctrl) then return __undetoured(ply, ...) end
+    if not IsValid(ctrl) or ctrl.NotHuman then return __undetoured(ply, ...) end
     local rag = ctrl:GetRagdoll()
     local mtx = rag:GetBoneMatrix(rag:LookupBone("ValveBiped.Bip01_R_Hand") or rag:LookupBone("ValveBiped.Bip01_R_Forearm"))
     local pos, ang = mtx:GetTranslation(), mtx:GetAngles()
@@ -820,7 +820,7 @@ funchooks.Add("Entity.EyePos", "Savee_AdvRagKnockdown_Sync", function(ply, raw, 
     if raw or not entTypeCheck(ply) then return __undetoured(ply, raw, ...) end
 
     local ctrl = getController(ply)
-    if not IsValid(ctrl) then return __undetoured(ply, raw, ...) end
+    if not IsValid(ctrl) or ctrl.NotHuman then return __undetoured(ply, raw, ...) end
     local sysTime = SysTime()
     
     local cache = ctrl.VarCaches["EyePos"] 
@@ -1900,7 +1900,7 @@ if SERVER then
         --if ent:IsPlayer() then return end
 
         if not entTypeCheck(ent) then return end
-
+        if ent:GetMoveType() == MOVETYPE_VPHYSICS then return end
         
         local hp = ent:Health()
         --print(dmg, hp)
@@ -2275,7 +2275,7 @@ if SERVER then
     funchooks.Add("NPC.GetAimVector", "Savee_AdvRagKnockdown_Sync", function(ply, raw, ...)
 
         local ctrl = getController(ply)
-        if not IsValid(ctrl) then return __undetoured(ply, raw, ...) end
+        if not IsValid(ctrl) or ctrl.NotHuman then return __undetoured(ply, raw, ...) end
         local rag = ctrl:GetRagdoll()
         local bone = rag:LookupBone("ValveBiped.Bip01_R_Hand")
 
@@ -2300,7 +2300,7 @@ if SERVER then
     funchooks.Add("Entity.BodyTarget", "Savee_AdvRagKnockdown_Sync", function(ply, vec, raw, ...)
 
         local ctrl = getController(ply)
-        if not IsValid(ctrl) then return __undetoured(ply, vec, raw, ...) end
+        if not IsValid(ctrl) or ctrl.NotHuman then return __undetoured(ply, vec, raw, ...) end
         local rag = ctrl:GetRagdoll()
         local bone = rag:LookupBone("ValveBiped.Bip01_Spine2")
 
@@ -2312,7 +2312,7 @@ if SERVER then
     funchooks.Add("Entity.HeadTarget", "Savee_AdvRagKnockdown_Sync", function(ply, vec, raw, ...)
 
         local ctrl = getController(ply)
-        if not IsValid(ctrl) then return __undetoured(ply, vec, raw, ...) end
+        if not IsValid(ctrl) or ctrl.NotHuman then return __undetoured(ply, vec, raw, ...) end
         local rag = ctrl:GetRagdoll()
         local bone = rag:LookupBone("ValveBiped.Bip01_Head1")
 
