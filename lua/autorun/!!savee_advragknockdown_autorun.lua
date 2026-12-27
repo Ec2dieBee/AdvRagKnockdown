@@ -2045,7 +2045,7 @@ if SERVER then
 
         -- 绳子神教!!!!!!!!!!! --叛徒, btw绳子救不了VPhysics
         if cv_kd_rag_ropism:GetBool() then
-            local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 0.1, 1, 0, 0, "")
+            local const2 = constraint.Rope(rag, rag, lArm, lHand, wtlLH, vector_origin, 1, 0, 0, 0, "")
             doConstStuffs(ctrl, const2, rag)
         end
 
