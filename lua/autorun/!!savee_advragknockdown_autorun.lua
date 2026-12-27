@@ -1502,8 +1502,8 @@ if SERVER then
         lua:SetKeyValue("Code", [[
             local ent, tele = ACTIVATOR, CALLER
             local ctrl = Savee_AdvRagKnockdown_GetController(ent)
-            --print(IsValid(ctrl), ctrl.LastTriggeredTeleporter)
-            if not IsValid(ctrl) or ctrl.LastTriggeredTeleporter == tele then return end
+            --print(not IsValid(ctrl), CurTime() - ctrl.LastTeleport < 0.01, ctrl.LastTriggeredTeleporter == tele)
+            if not IsValid(ctrl) or (CurTime() - ctrl.LastTeleport < 0.01 and ctrl.LastTriggeredTeleporter == tele) then return end
 
             /*local tbl = {
                 64,
@@ -1522,9 +1522,14 @@ if SERVER then
             end*/
 
             local rag = ctrl:GetRagdoll()
-            local truePos = ent:GetPos(true) - rag:GetPos()
+            local truePos = ent:GetInternalVariable("m_vecOrigin")
+            if ent:IsNPC() then truePos = truePos + Vector(0, 0, 60) + rag:GetVelocity() * engine.TickInterval() end
             ctrl:RePositionRagdoll(truePos)
             ctrl.LastTriggeredTeleporter = tele
+            ctrl.LastTeleport = CurTime()
+            ent:SetPos(truePos, true)
+            ent:SetSaveValue("m_vecOrigin", vector_origin)
+            --ent:SetLocalPos(vector_origin)
             --print("STILLHERE")
         ]])
 
@@ -1549,6 +1554,8 @@ if SERVER then
             local filter = ents.FindByName(filterName)[1]
             filter:SetName(newFilterName)
         
+            -- 原因是我们已经草过布娃娃的肢体了, 这会导致引擎不认你的布娃娃(并导致除了序号0以外的PhysObj全部瞬移到九霄云外顺带草一边恁的物理引擎)
+            -- btw 这么做也可以辅助玩家识别避免玩家被当成布娃娃丢走(?)
             local multism = ents.Create("filter_multi")
             multism:SetName(filterName)
             multism:SetKeyValue("FilterType", 0)

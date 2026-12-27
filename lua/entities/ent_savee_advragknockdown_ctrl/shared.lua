@@ -691,6 +691,8 @@ ENT.NextBroadcastNWEntity = -1
 
 ENT.UnConsciousness = false
 
+ENT.LastTeleport = -1
+
 ENT.PreventPhysAttackTill = -1
 ENT.NextCalcAnim = -1
 ENT.NextRegenStamina = -1
